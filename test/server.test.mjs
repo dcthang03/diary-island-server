@@ -1,0 +1,177 @@
+import {test, before, after} from 'node:test'
+import {fork} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+import {once} from 'node:events'
+import {createServer} from 'node:net'
+import {setTimeout as delay} from 'node:timers/promises'
+import assert from 'node:assert/strict'
+import WebSocket from 'ws'
+import signature from './fixtures/signature.json' with {type:'json'}
+
+const origin = 'https://island.example'
+const users = Object.fromEntries(['A','B','captain','pending','missing','outside'].map(k => [k,randomUUID()]))
+let child, base, endpoint, exited
+let output = ''
+async function until(check, timeout = 5000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (child.exitCode !== null) throw Error('Server exited: ' + output)
+    const result = await check()
+    if (result) return result
+    await delay(15)
+  }
+  throw Error('Timeout: ' + check.toString() + '\n' + output)
+}
+before(async () => {
+  const probe = createServer().listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const port = probe.address().port
+  await new Promise(done => probe.close(done))
+  base = 'http://127.0.0.1:' + port
+  endpoint = 'ws://127.0.0.1:' + port + '/mp'
+  child = fork(new URL('../Server/main.mjs',import.meta.url), [], {
+    silent:true, windowsHide:true,
+    execArgv:['--import',new URL('./fixtures/transport.mjs',import.meta.url).href],
+    env:{
+      ...process.env, PORT:String(port), RENDER:'false', ALLOWED_ORIGINS:origin,
+      SUPABASE_URL:'https://fixture.supabase.co', SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture',
+      TEST_USERS:JSON.stringify(users), MP_ALLOWED_USER_IDS:Object.entries(users)
+        .filter(([key]) => key !== 'outside').map(([,id]) => id).join(',')
+    }
+  })
+  child.stdout.on('data', data => output += data)
+  child.stderr.on('data', data => output += data)
+  exited = once(child,'exit')
+  await until(() => output.includes('Map ready'), 10000)
+})
+after(async () => {
+  if (!child || child.exitCode !== null) return
+  const timeout = setTimeout(() => child.kill(), 9000)
+  try {
+    child.send('stop')
+    const [code] = await exited
+    assert.equal(code,0)
+    for (const id of Object.values(users)) assert(!output.includes(id))
+    assert(!output.includes('.test'))
+  } finally { clearTimeout(timeout) }
+})
+
+async function connect(t) {
+  const ws = new WebSocket(endpoint,{origin})
+  t.after(() => ws.terminate())
+  const events = []
+  let frame, seq = 0
+  ws.on('message', bytes => {
+    const message = JSON.parse(bytes)
+    events.push(message)
+    if (message.type === 'frame') frame = message
+  })
+  await once(ws, 'open')
+  const send = data => ws.send(JSON.stringify(data))
+  const next = type => until(() => events.find(e => e.type === type))
+  return {
+    ws, events, send, next, get frame() { return frame },
+    async auth(name, seconds = 600) {
+      const exp = Math.floor(Date.now()/1000) + seconds
+      send({op:'auth',token:name + '.' + Buffer.from(JSON.stringify({exp})).toString('base64url') + '.test'})
+      return until(() => events.find(e => ['map','error'].includes(e.type)))
+    },
+    command(op, fields = {}) {
+      const {epoch,map,own:id,seat} = frame
+      const message = {op,epoch,map,id,seat,seq:++seq,...fields}
+      send(message)
+      return message
+    }
+  }
+}
+
+async function join(t,name) {
+  const client = await connect(t)
+  const reply = await client.auth(name)
+  assert.equal(reply.type,'map')
+  client.send({op:'ready',map:reply.map})
+  const first = await client.next('frame')
+  assert.equal(first.full,true)
+  return client
+}
+
+test('health, map and all five NPC-4E2 grid signatures match without serving files', async () => {
+  for (const path of ['/health','/healthz']) {
+    const health = await fetch(base + path)
+    assert.equal(health.status,200)
+    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4E3A'})
+  }
+  const response = await fetch(base + '/island',{headers:{origin}})
+  assert.equal(response.headers.get('access-control-allow-origin'),origin)
+  const map = await response.json()
+  assert.equal(map.houses.length,20)
+  assert.deepEqual(map.signature,signature)
+  assert.equal((await fetch(base + '/island',{headers:{origin:'https://other.example'}})).status,403)
+  for (const path of ['/','/Server/main.mjs','/.env','/config.js','/Shared/terrain.gz']) {
+    assert.equal((await fetch(base + path)).status,404)
+  }
+})
+
+test('upgrade requires the configured origin and the exact path', async () => {
+  for (const [url,source] of [[endpoint,undefined],[endpoint,'https://other.example'],[endpoint + '?extra=1',origin]]) {
+    const socket = new WebSocket(url,{origin:source})
+    const [error] = await once(socket,'error')
+    assert.match(error.message,/403/)
+  }
+})
+
+test('sessions without a valid account or character never receive frames', async t => {
+  for (const [name,reason] of [['pending','member'],['missing','character'],['outside','member'],['A','expired']]) {
+    const client = await connect(t)
+    const result = await client.auth(name,name === 'A' ? -30 : 600)
+    assert.equal(result.reason,reason)
+    assert.equal(client.frame,undefined)
+  }
+})
+
+test('two clients sync a route, reject duplicate commands and transfer control', async t => {
+  const a = await join(t,'A'), b = await join(t,'B')
+  await until(() => a.frame.online === 2 && b.frame.online === 2)
+  const id = a.frame.own
+  const actor = c => c.frame.people.find(row => row[0] === id)
+  assert.notEqual(id,b.frame.own)
+  const start = actor(a)[4]
+  const point = a.command('point',{goal:[start+15,actor(a)[5]]})
+  await until(() => actor(b)[12] === 'preview')
+  assert.deepEqual(a.frame.routes[id],b.frame.routes[id])
+  a.send(point)
+  assert.equal((await a.next('reject')).reason,'order')
+  a.command('confirm',{cmd:actor(a)[10],rev:actor(a)[11]})
+  await until(() => actor(b)[12] === 'run' && actor(b)[4] > start)
+  a.command('cancel',{cmd:actor(a)[10],rev:actor(a)[11]})
+  await until(() => actor(b)[12] === 'idle')
+  b.command('wall',{house:'p1'})
+  assert.deepEqual((await b.next('wall')).items,['hello'])
+  const watcher = await join(t,'A')
+  assert.equal(watcher.frame.active,false)
+  watcher.command('take')
+  await until(() => watcher.frame.active && !a.frame.active)
+  assert.equal(watcher.frame.own,id)
+  a.send({op:'logout'})
+  await once(a.ws,'close')
+  watcher.ws.terminate()
+  await until(() => b.frame.online === 1)
+  const reconnect = await join(t,'A')
+  assert.equal(reconnect.frame.own,id)
+  assert.equal(reconnect.frame.active,true)
+  const frames = JSON.stringify(b.events)
+  for (const uid of Object.values(users)) assert(!frames.includes(uid))
+  assert.doesNotMatch(frames,/member-|\.test|access_token/)
+  reconnect.send({op:'logout'})
+  await until(() => !actor(b))
+  b.send({op:'logout'})
+  await once(b.ws,'close')
+})
+
+test('the owner controls the existing Captain', async t => {
+  const owner = await join(t,'captain')
+  assert.equal(owner.frame.own,'NPC_001')
+  assert.equal(owner.frame.people.filter(row => row[2] === 'NPC_001').length,1)
+  owner.send({op:'logout'})
+  await once(owner.ws,'close')
+})

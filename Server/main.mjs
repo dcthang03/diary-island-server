@@ -1,0 +1,357 @@
+import http from 'node:http'
+import {randomUUID} from 'node:crypto'
+import {WebSocketServer} from 'ws'
+import {World,build,model,HZ,captain} from '../Shared/world.mjs'
+import * as data from './read.mjs'
+const {port,bind,hosts,origins}=data.config
+let draining=false
+const epoch=randomUUID(),grace=10000
+let world,ready=false,rebuilding,watchStop,watchTimer,mapTime=0,lastCheck=0
+const peers=new Set(),members=new Map()
+let rank=0,tickAt=performance.now(),debt=0,dirty=false,moving=false
+const round=x=>Math.round(x*1e5)/1e5
+function send(p,obj){
+ if(p.ws.readyState!==1)return
+ if(p.ws.bufferedAmount>512*1024){p.ws.terminate();return}
+ const payload=JSON.stringify(obj)
+ p.lastOutput=Date.now()
+ p.ws.send(payload)
+}
+const online=()=>[...members.values()].filter(m=>m.owner&&m.owner.synced&&m.owner.verified).length
+function publish(single=null,full=false){
+ if(!ready||draining)return
+ const users=online(),w=world
+ const rows=w.people.map(a=>{
+  const t=a.trip
+  const status=!t?'idle':t.pending?'preview':t.bay?'yield':t.run?'run':'walk'
+  const k=[a.command,a.rev,t?.path.length||0].join('.')
+  const row=[a.id,a.rank,a.appearanceId,a.displayName,...a.position.map(round),a.direction,a.state,round(a.phase),a.wait,a.command,a.rev,status,!!t?.run,a.lastEvent?.kind||'',k]
+  return {a,k,row}
+ })
+ for(const p of single?[single]:peers){
+  if(!p.verified||!p.synced||!p.m||p.deadline<=Date.now())continue
+  const own=p.m.actor.id,active=p.m.owner===p
+  const f={type:'frame',epoch,map:w.map.version,no:++p.no,tick:w.tick,full,own,active,seat:p.control,online:users,people:[],routes:{},tracks:{},time:Date.now()}
+  if(full)p.paths.clear()
+  for(const {a,k,row} of rows){
+   f.people.push(row)
+   if(a.trip&&p.paths.get(a.id)!==k)f.routes[a.id]=a.trip.path
+   if(!full&&a.trace?.length)f.tracks[a.id]=a.trace
+   p.paths.set(a.id,k)
+  }
+  for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
+  send(p,f)
+ }
+ if(!single){for(const a of w.people)a.trace=[];dirty=false}
+}
+function dropActor(m){
+ if(m.actor===world.captain){
+  world.stop(m.actor);m.actor.displayName=captain.name
+ }else world.remove(m.actor)
+ members.delete(m.id)
+ dirty=true
+}
+function detach(p,immediate=false){
+ const m=p.m
+ p.synced=p.verified=false;p.token=null;p.m=null
+ if(!m)return
+ if(m.owner===p){
+  world.stop(m.actor,'disconnect');m.owner=null;m.until=Date.now()+grace
+  if(immediate){
+   const next=[...peers].find(s=>s.m===m&&s.verified&&s.synced)
+   if(next)take(next)
+   else dropActor(m)
+  }
+  dirty=true
+ }
+}
+function deny(p,why,now=true){
+ if(p.closed)return
+ p.closed=true
+ send(p,{type:'error',reason:why})
+ detach(p,now)
+ p.ws.close(why==='network'?4010:4003)
+}
+function take(p){
+ const m=p.m,old=m.owner
+ if(old&&old!==p){old.control=randomUUID();send(old,{type:'watch'})}
+ m.owner=p;m.until=0;p.control=randomUUID()
+ dirty=true
+}
+function attach(p,u){
+ if(!['owner','manager','resident'].includes(u.role)||!['RES_M001','RES_F001','NPC_001'].includes(u.model)||u.model==='NPC_001'&&u.role!=='owner')throw Error('member')
+ let m=members.get(u.member)
+ if([...members.values()].some(other=>other.uid===u.uid&&other.id!==u.member))throw Error('member')
+ if(m&&m.uid!==u.uid)throw Error('member')
+ if(u.model==='NPC_001'&&[...members.values()].some(n=>n!==m&&n.actor===world.captain))throw Error('member')
+ if(!m){
+  if(rank===98)rank++
+  const n=++rank
+  m={uid:u.uid,id:u.member,rank:n,idInRoom:'r'+n,owner:null}
+  m.actor=world.add(m.idInRoom,n,u)
+  members.set(m.id,m)
+ }else if(m.actor.appearanceId!==u.model){
+  const a=m.actor
+  if(a===world.captain||u.model==='NPC_001'){
+   const replacement=world.add(m.idInRoom,m.rank,u)
+   world.stop(a)
+   if(a===world.captain)a.displayName=captain.name
+   else world.remove(a)
+   m.actor=replacement
+   for(const s of peers)if(s.m===m)s.control=randomUUID()
+  }else model(a,u.model)
+ }
+ m.actor.displayName=u.name
+ p.m=m;p.verified=true;p.deadline=Math.min(Date.now()+90000,u.expiry)
+ p.due=Date.now()+55000
+ if(!m.owner)take(p)
+ dirty=true
+}
+function pause(p){
+ p.verified=false
+ if(p.m?.owner===p){world.stop(p.m.actor);dirty=true}
+ send(p,{type:'checking'})
+}
+async function check(p,token,force=false){
+ if(p.closed||p.checking||!ready||draining)return
+ let timeout
+ p.checking=true
+ const before=p.m
+ if(force&&before)pause(p)
+ try{
+  const u=await Promise.race([data.verify(token),new Promise((_,bad)=>{timeout=setTimeout(()=>bad(Error('timeout')),12000).unref()})])
+  if(p.closed||p.pending||draining)return
+  if(before&&(u.uid!==before.uid||u.member!==before.id))return deny(p,'changed')
+  if(!ready)return deny(p,'network',false)
+  attach(p,u)
+  p.token=token
+  if(p.map===world.map.version){
+   p.synced=true;publish(p,true)
+  }else requestMap(p)
+ }catch(e){
+  const reason=['member','expired','permission','character','island','name'].includes(e.message)?e.message:'network'
+  if(reason==='member'||reason==='character'){
+   for(const q of peers)if(before&&q.m===before)deny(q,reason)
+  }
+  deny(p,reason,reason!=='network')
+ }finally{
+  clearTimeout(timeout)
+  p.checking=false
+  if(p.pending&&!p.closed){const value=p.pending;p.pending=null;check(p,value,true)}
+ }
+}
+function requestMap(p){
+ p.synced=false;p.until=Date.now()+30000
+ send(p,{type:'map',map:world.map.version})
+}
+async function reload(){
+ if(draining)return
+ if(rebuilding)return rebuilding
+ rebuilding=(async()=>{
+  try{
+   const raw=await data.load()
+   if(draining)return
+   if(world?.map.key!==raw.key){
+    ready=false
+    for(const p of peers)if(p.verified){p.synced=false;send(p,{type:'loading'})}
+    const map=build(raw)
+    if(!world)world=new World(map,epoch)
+    else world.changeMap(map)
+    tickAt=performance.now();debt=0
+    console.log('Map ready')
+   }
+   mapTime=Date.now();ready=true
+   for(const p of peers)if(p.verified&&!p.synced)requestMap(p)
+  }catch{
+   ready=false;mapTime=Date.now()
+   if(draining)return
+   console.log('Map unavailable. Retrying.')
+   for(const p of peers)deny(p,'network',false)
+  }
+ })()
+ try{await rebuilding}finally{rebuilding=null}
+}
+function refreshMembers(){
+ if(Date.now()-lastCheck<3000)return
+ lastCheck=Date.now()
+ for(const p of peers)if(p.verified)check(p,p.token,true)
+}
+function startWatching(){
+ if(draining||watchStop)return
+ watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)})
+}
+function receive(p,b){
+ if(p.closed)return
+ const now=Date.now()
+ p.allow=Math.min(30,p.allow+(now-p.time)*.015);p.time=now
+ if(--p.allow<0||!b||Array.isArray(b)||typeof b!=='object')return deny(p,'format',false)
+ if(b.op==='auth'&&typeof b.token==='string'&&b.token.length>0&&Object.keys(b).length===2){
+  if(!ready)return deny(p,'network',false)
+  if(p.authAt&&now-p.authAt<1000)return deny(p,'rate',false)
+  p.authAt=now
+  if(p.checking){p.pending=b.token;pause(p)}
+  else check(p,b.token,true)
+  return
+ }
+ if(!p.m)return deny(p,'login')
+ if(b.op==='logout'){p.closed=true;detach(p,true);p.ws.close(1000);return}
+ if(!p.verified||!ready||now>=p.deadline)return
+ if(b.op==='ready'){
+  if(b.map!==world.map.version)return requestMap(p)
+  p.map=b.map;p.synced=true
+  startWatching()
+  publish(p,true);dirty=true
+  return
+ }
+ if(!p.synced)return
+ if(b.op==='sync'){publish(p,true);return}
+ const m=p.m,a=m.actor
+ const reject=reason=>send(p,{type:'reject',reason})
+ if(b.epoch!==epoch||b.map!==world.map.version||b.seat!==p.control||b.id!==a.id)return reject('stale')
+ if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
+ p.seq=b.seq
+ const fields={wall:['house'],take:[],point:['goal'],door:['house'],confirm:['cmd','rev'],cancel:['cmd','rev']}
+ if(!Object.hasOwn(fields,b.op)||Object.keys(b).some(k=>!['op','epoch','map','id','seq','seat',...fields[b.op]].includes(k)))return reject('format')
+ if(b.op==='wall'){
+  const site=world.map.list.find(e=>e.parcel.parcelId===b.house)
+  if(!site||now-(p.wall||0)<1000)return reject('door')
+  p.wall=now
+  const reply=items=>{
+   if(p.verified&&p.synced&&p.m===m&&p.deadline>Date.now())send(p,{type:'wall',items})
+  }
+  data.wall(p.token,site).then(reply,()=>reply(['Không tải được tường.']))
+  return
+ }
+ if(b.op==='take'){
+  if(m.owner!==p){take(p);publish()}
+  return
+ }
+ if(m.owner!==p)return reject('readonly')
+ let ok=false
+ if(b.op==='point'){
+  if(!Array.isArray(b.goal)||b.goal.length!==2||!b.goal.every(x=>Number.isFinite(x)&&Math.abs(x)<384))return reject('point')
+  ok=world.request(a,b.goal)
+ }else if(b.op==='door'){
+  const site=world.map.list.find(e=>e.parcel.parcelId===b.house)
+  if(!site)return reject('door')
+  const d=world.nav.door(site)
+  ok=d&&world.request(a,d,{site,accept:true})
+ }else{
+  if(!a.trip||a.command!==b.cmd||a.rev!==b.rev)return reject('rev')
+  if(b.op==='confirm'){if(!a.trip.pending)return reject('rev');ok=world.confirm(a)}
+  else{world.stop(a);ok=true}
+ }
+ publish()
+ if(!ok)return reject('route')
+ send(p,{type:'ok',seat:p.control,cmd:a.command,follow:!!a.trip?.run&&!a.trip.pending})
+}
+const server=http.createServer((req,res)=>{
+ const end=(status,body)=>{
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+  res.end(body && JSON.stringify(body))
+ }
+ if(!['GET','HEAD'].includes(req.method))return end(405)
+ if(req.url==='/health'||req.url==='/healthz'){
+  const ok=ready&&!draining
+  return end(ok?200:503,{ready:ok,version:'NPC-4E3A'})
+ }
+ if(!hosts.has(req.headers.host))return end(403)
+ if(req.url!=='/island')return end(404)
+ const origin=req.headers.origin
+ if(origin!==undefined){
+  if(!origins.has(origin))return end(403)
+  res.setHeader('Access-Control-Allow-Origin',origin)
+  res.setHeader('Vary','Origin')
+ }
+ if(!ready||draining)return end(503)
+ const {version,signature,houses}=world.map
+ return end(200,{version,signature,houses})
+})
+server.headersTimeout=15000
+server.requestTimeout=20000
+const hub=new WebSocketServer({noServer:true,maxPayload:8192,perMessageDeflate:false,clientTracking:false})
+server.on('upgrade',(req,socket,head)=>{
+ const reject=status=>socket.end('HTTP/1.1 '+status+'\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+ if(req.url!=='/mp'||!origins.has(req.headers.origin)||!hosts.has(req.headers.host)||req.headers['sec-websocket-protocol'])return reject('403 Forbidden')
+ if(!ready||draining)return reject('503 Service Unavailable')
+ if(peers.size>=32||[...peers].filter(p=>!p.verified).length>=5)return reject('429 Too Many Requests')
+ hub.handleUpgrade(req,socket,head,ws=>{
+  const p={ws,control:randomUUID(),paths:new Map(),seq:0,no:0,time:Date.now(),pong:Date.now(),allow:30,until:Date.now()+15000}
+  peers.add(p)
+  ws.on('pong',()=>p.pong=Date.now())
+  ws.on('message',(bytes,binary)=>{
+   if(binary||p.m&&bytes.length>1024&&!p.checking&&!bytes.toString().startsWith('{"op":"auth"'))return deny(p,'format',false)
+   try{receive(p,JSON.parse(bytes.toString('utf8')))}catch{deny(p,'format',false)}
+  })
+  ws.on('error',()=>ws.terminate())
+  ws.on('close',()=>{p.closed=true;peers.delete(p);detach(p);p.pending=null})
+ })
+})
+const heartbeat=setInterval(()=>{
+ const now=Date.now()
+ for(const p of peers){
+  if(p.closed)continue
+  if(now-p.pong>6500||!p.synced&&now>p.until){p.ws.terminate();continue}
+  if(p.ws.readyState===1){p.ws.ping();if(p.verified&&p.synced&&now-p.lastOutput>3500)send(p,{type:'beat'})}
+  if(p.m&&p.verified&&now>=p.deadline)deny(p,'expired')
+  else if(p.m&&p.verified&&p.due<=now&&!p.checking)check(p,p.token)
+ }
+ if(!peers.size&&watchStop){
+  clearTimeout(watchTimer)
+  Promise.resolve(watchStop()).catch(()=>{})
+  watchStop=null
+ }
+ if((!ready||[...peers].some(p=>p.verified))&&now-mapTime>=(ready?45000:15000))reload()
+},2000)
+const simulation=setInterval(()=>{
+ const t=performance.now(),now=Date.now()
+ debt+=Math.min(t-tickAt,500)*HZ/1000;tickAt=t
+ if(!ready||!members.size&&!dirty){debt=0;return}
+ for(const m of members.values())if(!m.owner&&m.until<=now){
+  const s=[...peers].find(p=>p.m===m&&p.verified&&p.synced)
+  if(s)take(s);else dropActor(m)
+ }
+ if(dirty)publish()
+ while(debt>=1){
+  debt--
+  const before=world.events.at(-1)
+  const live=world.people.some(a=>a.trip&&!a.trip.pending)
+  if(live){
+   world.step()
+   for(const a of world.people)if(a.step?.some(v=>v)){
+    a.trace??=[];a.trace.push(a.position.map(round))
+   }
+   if(world.events.at(-1)!==before||world.tick%3===0)publish()
+  }else{
+   world.tick++
+   if(moving)publish()
+  }
+  moving=live
+ }
+},8)
+
+async function shutdown(){
+ if(draining)return
+ draining=true;ready=false
+ clearInterval(simulation);clearInterval(heartbeat)
+ clearTimeout(watchTimer)
+ const force=setTimeout(()=>{for(const p of peers)p.ws.terminate();process.exit(0)},7000)
+ const httpClosed=new Promise(done=>server.close(done))
+ const closing=[...peers].map(p=>new Promise(done=>{
+  p.closed=true;p.verified=false;p.token=p.pending=null
+  p.ws.once('close',done)
+  p.ws.close(1012,'Restart')
+ }))
+ hub.close()
+ if(watchStop)closing.push(watchStop())
+ await Promise.allSettled([httpClosed,...closing])
+ clearTimeout(force)
+ process.exit(0)
+}
+process.once('SIGTERM',shutdown)
+process.once('SIGINT',shutdown)
+server.on('error',()=>{console.error('Server could not listen');process.exit(1)})
+server.listen(port,bind,()=>{
+ console.log('Diary Island Server NPC-4E3A listening on port',port)
+ reload()
+})

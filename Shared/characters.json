@@ -1,0 +1,209 @@
+{
+  "NPC_001": {
+    "source": 256,
+    "anchor": [
+      128,
+      220
+    ],
+    "directions": [
+      "N",
+      "NNE",
+      "NE",
+      "ENE",
+      "E",
+      "ESE",
+      "SE",
+      "SSE",
+      "S",
+      "SSW",
+      "SW",
+      "WSW",
+      "W",
+      "WNW",
+      "NW",
+      "NNW"
+    ],
+    "clips": {
+      "Idle": 24,
+      "Walk": 16,
+      "Run": 16
+    },
+    "fps": 12,
+    "orthoScale": 2.04,
+    "modelHeight": 1.8981109857559204,
+    "stride": 0.75,
+    "runStride": 0.96
+  },
+  "RES_M001": {
+    "source": 256,
+    "anchor": [
+      128,
+      220
+    ],
+    "directions": [
+      "N",
+      "NNE",
+      "NE",
+      "ENE",
+      "E",
+      "ESE",
+      "SE",
+      "SSE",
+      "S",
+      "SSW",
+      "SW",
+      "WSW",
+      "W",
+      "WNW",
+      "NW",
+      "NNW"
+    ],
+    "clips": {
+      "Idle": 24,
+      "Walk": 16,
+      "Run": 16
+    },
+    "fps": 12,
+    "orthoScale": 2.04,
+    "modelHeight": 1.8981109857559204,
+    "stride": 0.804,
+    "runStride": 1.064,
+    "motion": {
+      "characterId": "RES_M001",
+      "visualScale": 3.2,
+      "walkSpeed": 1.65,
+      "runSpeed": 4.4,
+      "walkStride": 0.804,
+      "runStride": 1.064,
+      "worldMetersPerBU": 2.9503016637616155,
+      "walkStrideMeters": 2.372042537664339,
+      "runStrideMeters": 3.139120970242359,
+      "acceleration": 4.741379310344828,
+      "deceleration": 3.9285714285714293,
+      "accelerationDuration": 0.58,
+      "decelerationDuration": 0.7,
+      "walkAccelerationDuration": 0.42,
+      "walkDecelerationDuration": 0.52,
+      "startWalkSteps": 2,
+      "stopWalkSteps": 2,
+      "shortWalkSteps": 1,
+      "minimumRunDistance": 3,
+      "shortPathMaxDistance": 6,
+      "minRunCycles": 1,
+      "walkLeftFootContact": 0,
+      "walkRightFootContact": 8,
+      "runLeftFootContact": 0,
+      "runRightFootContact": 8,
+      "walkToRunTransitionFrames": [
+        [
+          0,
+          0
+        ],
+        [
+          8,
+          8
+        ]
+      ],
+      "runToWalkTransitionFrames": [
+        [
+          0,
+          0
+        ],
+        [
+          8,
+          8
+        ]
+      ],
+      "rules": {
+        "minimumStepFraction": 0.78
+      },
+      "turnInPlaceDistance": 1.5
+    }
+  },
+  "RES_F001": {
+    "source": 256,
+    "anchor": [
+      128,
+      220
+    ],
+    "directions": [
+      "N",
+      "NNE",
+      "NE",
+      "ENE",
+      "E",
+      "ESE",
+      "SE",
+      "SSE",
+      "S",
+      "SSW",
+      "SW",
+      "WSW",
+      "W",
+      "WNW",
+      "NW",
+      "NNW"
+    ],
+    "clips": {
+      "Idle": 24,
+      "Walk": 16,
+      "Run": 16
+    },
+    "fps": 12,
+    "orthoScale": 2.04,
+    "modelHeight": 1.8981109857559204,
+    "stride": 0.724,
+    "runStride": 0.948,
+    "motion": {
+      "characterId": "RES_F001",
+      "visualScale": 2.8,
+      "walkSpeed": 1.575,
+      "runSpeed": 4.2,
+      "walkStride": 0.724,
+      "runStride": 0.948,
+      "worldMetersPerBU": 2.581513955791413,
+      "walkStrideMeters": 1.869016103992983,
+      "runStrideMeters": 2.447275230090259,
+      "acceleration": 4.861111111111111,
+      "deceleration": 3.977272727272727,
+      "accelerationDuration": 0.54,
+      "decelerationDuration": 0.66,
+      "walkAccelerationDuration": 0.42,
+      "walkDecelerationDuration": 0.52,
+      "startWalkSteps": 2,
+      "stopWalkSteps": 2,
+      "shortWalkSteps": 1,
+      "minimumRunDistance": 3,
+      "shortPathMaxDistance": 6,
+      "minRunCycles": 1,
+      "walkLeftFootContact": 0,
+      "walkRightFootContact": 8,
+      "runLeftFootContact": 0,
+      "runRightFootContact": 8,
+      "walkToRunTransitionFrames": [
+        [
+          0,
+          0
+        ],
+        [
+          8,
+          8
+        ]
+      ],
+      "runToWalkTransitionFrames": [
+        [
+          0,
+          0
+        ],
+        [
+          8,
+          8
+        ]
+      ],
+      "rules": {
+        "minimumStepFraction": 0.78
+      },
+      "turnInPlaceDistance": 1.5
+    }
+  }
+}
