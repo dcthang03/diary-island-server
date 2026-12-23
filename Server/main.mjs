@@ -1,3 +1,4 @@
+import {clientAnimation,simulationClip} from './car.mjs'
 import http from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {WebSocketServer} from 'ws'
@@ -77,8 +78,9 @@ function publish(single=null,full=false){
   const t=a.trip
   const status=!t?'idle':t.pending?'preview':t.bay?'yield':t.run?'run':'walk'
   const k=[a.command,a.rev,t?.path.length||0].join('.')
-  const row=[a.id,a.rank,a.appearanceId,a.displayName,...a.position.map(round),a.direction,a.state,round(a.phase),a.wait,a.command,a.rev,status,!!t?.run,a.lastEvent?.kind||'',k,
-   a.animationFps?.[a.state.toLowerCase()]??null,a.motion.walkSpeed,a.motion.runSpeed]
+  const clip=simulationClip(a)
+  const row=[a.id,a.rank,a.appearanceId,a.displayName,...a.position.map(round),a.direction,clip,clip===a.state?round(a.phase):0,a.wait,a.command,a.rev,status,!!t?.run,a.lastEvent?.kind||'',k,
+   a.animationFps?.[clip.toLowerCase()]??null,a.motion.walkSpeed,a.motion.runSpeed]
   return {a,k,row}
  })
  const configVersion=w.people.every(a=>a.configVersion===settings.version)?settings.version:null
@@ -274,6 +276,7 @@ function receive(p,b){
  if(!p.m)return deny(p,'login')
  if(b.op==='logout'){p.closed=true;detach(p,true);p.ws.close(1000);return}
  if(!p.verified||!ready||now>=p.deadline)return
+ if(clientAnimation(b))return deny(p,'format',false)
  if(b.op==='ready'){
   if(b.map!==world.map.version)return requestMap(p)
   if(p.synced&&p.m.owner===p)meetings.leave(p.m)

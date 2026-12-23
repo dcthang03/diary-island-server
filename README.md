@@ -1,5 +1,9 @@
 # Diary Island Server
 
+## CF-04 · Đồng bộ hoạt ảnh
+
+[Quy tắc máy chủ](Server/car.mjs) loại các trường điều khiển hoạt ảnh do máy khách tự gửi. Máy chủ kiểm tra quyền thành viên, ghế điều khiển và lệnh trò chơi theo cơ chế hiện hữu. Tên hoạt ảnh và pha trong gói tin lấy từ trạng thái mô phỏng đã xác thực của nhân vật. Động tác mới trong CAR chỉ là tài nguyên. Muốn sử dụng trong trò chơi cần có luật gameplay và quyền tương ứng. Định dạng gói tin được giữ nguyên.
+
 Máy chủ nhiều người chơi của Diary Island, giai đoạn **NPC-4E3A**. Một tiến trình Node.js quản lý một phòng trong RAM. Máy chủ xác minh người chơi qua Supabase, tính đường đi và va chạm, rồi đồng bộ trạng thái qua WebSocket. Giao diện và tài nguyên đồ họa được triển khai riêng.
 
 - [Kiểm tra mã nguồn và kết quả thử nghiệm](docs/NPC-4E3A.md)
