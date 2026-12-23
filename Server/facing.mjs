@@ -8,8 +8,12 @@ export function face(p,b,now){
     !goal.every(n=>Number.isFinite(n)&&Math.abs(n)<384))return 'point'
  if(now-(p.facedAt??-Infinity)<100)return 'rate'
  p.facedAt=now
- const a=p.m.actor,dx=goal[0]-a.position[0],dy=goal[1]-a.position[1]
+ turnToward(p.m.actor,goal)
+ return null
+}
+
+export function turnToward(a,goal){
+ const dx=goal[0]-a.position[0],dy=goal[1]-a.position[1]
  // Khung WS làm tròn tọa độ chân tới 5 chữ số thập phân.
  if(Math.hypot(dx,dy)>1e-5)a.direction=bearing([dx,dy],16)
- return null
 }

@@ -86,7 +86,8 @@ export class NpcRoom{
   for(const m of this.rows.values()){
    const n=m.record
    instances[m.actor.id]={instanceId:n.instanceId,characterId:n.asset,npcId:n.id,occupation:n.occupation,
-    talkReady:!!n.talk,talkBusy:(m.users||0)>=(n.talk?.max??1),controlMode:n.mode,version:n.version,controller:authority(n)==='MANUAL'?'Human':n.mode==='SCRIPTED'?'Script':'AI'}
+    talkReady:!!n.talk,talkBusy:!!(m.pendingPoint&&!m.positionError||m.action&&!m.users)||(m.users||0)>=(n.talk?.max??1),
+    controlMode:n.mode,version:n.version,controller:authority(n)==='MANUAL'?'Human':n.mode==='SCRIPTED'?'Script':'AI'}
   }
  }
  execute(m,b,source){

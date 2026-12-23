@@ -1,3 +1,4 @@
+import {bearing} from '../Shared/character.js'
 import {test, before, after} from 'node:test'
 import {fork} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
@@ -99,7 +100,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -301,7 +302,7 @@ test('NPC-4I · đồng ý gặp và trò chuyện khóa hướng, kết thúc c
  const a=await join(t,'A',pc),b=await join(t,'B',pc)
  const phase=(c,key)=>until(()=>c.events.find(f=>f.type==='social'&&f.phase===key),14500)
  const [target,ticket]=await until(()=>a.frame.contacts?.find(([id])=>id===b.frame.own))
- a.command('greet',{target,ticket})
+ a.command('greet',{target,ticket,autoGreet:true})
  const invite=await phase(b,'invite')
  b.command('answer',{meeting:invite.meeting,accept:true})
  const chat=await phase(a,'chat')
@@ -401,4 +402,27 @@ test('CF-04J · cùng mẫu, cá thể và ghế riêng, từ chối điều khi
  }
  a.command('point',{goal:[0,0],controller:'Human',instanceId:a.frame.instances[a.frame.own].instanceId})
  assert.equal((await a.next('error')).reason,'format')
+})
+
+test('HUD-02 · chỉ Actor vẫy tay, hướng nhìn lấy từ cá thể đích trong phòng',async t=>{
+ const a=await join(t,'A',desktop),b=await join(t,'B',desktop)
+ const id=a.frame.own,target=b.frame.own
+ await until(()=>a.frame.instances[target])
+ const {instanceId,characterId}=a.frame.instances[target]
+ const row=k=>a.frame.people.find(r=>r[0]===k)
+ const from=row(id).slice(4,6),to=row(target).slice(4,7)
+ const look=[target,instanceId,characterId]
+ const action=option(a,'wave')
+ a.command('actionStart',{...action,look:[target,'old',characterId]})
+ assert.equal((await a.next('actionResult')).reason,'stale')
+ a.command('actionStart',{...action,look})
+ const wave=await until(()=>b.events.find(e=>e.actions?.[id]?.actionKey==='wave'))
+ assert.equal(wave.actions[target],undefined)
+ assert.equal(wave.actions[id].characterInstanceId,a.frame.instances[id].instanceId)
+ const me=wave.people.find(r=>r[0]===id)
+ assert.deepEqual(me.slice(4,6),from)
+ assert.equal(me[6],bearing([to[0]-from[0],to[1]-from[1]],16))
+ assert.deepEqual(wave.people.find(r=>r[0]===target).slice(4,7),to)
+ assert.equal(b.events.some(e=>e.type==='social'&&e.event==='meeting'),false)
+ await logout(a,b)
 })

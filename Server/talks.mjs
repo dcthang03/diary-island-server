@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {nearby,face} from './rendezvous.mjs'
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
-const fields={start:['target','language'],end:['session'],say:['session','request','text','retry'],cancel:['session','request']}
+const fields={start:['target','language','targetInstance','targetVersion'],end:['session'],say:['session','request','text','retry'],cancel:['session','request']}
 const accepted='CONVERSATION_ACTIVE'
 const errors={
  "busy": "NPC đang bận.",
@@ -170,6 +170,8 @@ export class Talks{
    m.lastTalk=now
    const n=[...this.room().rows.values()].find(x=>x.actor.id===b.target)
    if(!n?.record.talk||n.record.takeover)return fail(errors.unavailable)
+   if((b.targetInstance!==undefined||b.targetVersion!==undefined)&&
+      (b.targetInstance!==n.instanceId||b.targetVersion!==n.record.version))return fail(errors.unavailable)
    if(n.pendingPoint&&!n.positionError||n.users>=n.record.talk.max||n.action&&!n.users)return fail(errors.busy)
    const chat={id:randomUUID(),m,n,p,instance:m.instanceId,version:n.record.version,seat:p.control,token:p.token,
     npc:n.record.id,settings:n.record.talk,last:now,seen:new Set(),

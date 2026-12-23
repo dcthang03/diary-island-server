@@ -1,3 +1,4 @@
+import {turnToward} from './facing.mjs'
 import {randomUUID} from 'node:crypto'
 import {resolveAction} from './settings.mjs'
 
@@ -118,7 +119,7 @@ export class ActionRoom{
   const m=p.m,a=m.actor,s=m.action,start=b.op==='actionStart'
   if(!p.actions||!p.outdoors||m.owner!==p||m.controller!=='Human'||a.instanceId!==m.instanceId||
      m.switching||m.meeting)return 'readonly'
-  if(Object.keys(b).some(k=>!fields.has(k)&&!(start?k==='actionKey'||k==='catalog':k==='actionInstanceId')))return 'format'
+  if(Object.keys(b).some(k=>!fields.has(k)&&!(start?k==='actionKey'||k==='catalog'||k==='look':k==='actionInstanceId')))return 'format'
   if(!start){
    if(!s||s.state==='CANCELLED'||b.actionInstanceId!==s.actionInstanceId)return 'stale'
    if(s.interruptible){this.cancel(m);return}
@@ -133,7 +134,17 @@ export class ActionRoom{
   if(!key(b.actionKey)||!m.actionToken||b.catalog!==m.actionToken)return 'stale'
   const row=m.actionRows.get(b.actionKey)
   if(!row||row.animationKey==='talk'||row.actionKey==='talk'||a.car?.characterId!==a.characterId)return 'unavailable'
-  return this.start(m,row,now)
+  // Điểm nhìn chỉ tham chiếu cá thể công khai. Ghế phát động tác vẫn lấy từ kết nối.
+  let target
+  if(b.look!==undefined){
+   if(!Array.isArray(b.look)||b.look.length!==3||!b.look.every(x=>typeof x==='string'&&x.length>0))return 'format'
+   const [id,instance,asset]=b.look
+   target=this.world().people.find(x=>x.id===id&&x.instanceId===instance&&(x.characterId??x.appearanceId)===asset)
+   if(!target||target===a)return 'stale'
+  }
+  const error=this.start(m,row,now)
+  if(!error&&target)turnToward(a,target.position)
+  return error
  }
  // Tái sử dụng đồng hồ và đồng bộ của NPC-4J, chỉ sau khi đã xác minh nguồn lệnh.
  start(m,row,now){

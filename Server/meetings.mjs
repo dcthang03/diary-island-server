@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {nearby,seatPair,face,suitable} from './rendezvous.mjs'
 
 export const socialFields={
- scene:['outdoors'], approach:['target','ticket'], greet:['target','ticket'],
+ scene:['outdoors'], approach:['target','ticket','autoGreet'], greet:['target','ticket','autoGreet'],
  answer:['meeting','accept'], cancelMeet:['meeting'],
  say:['meeting','mid','text'], endChat:['meeting']
 }
@@ -11,6 +11,8 @@ export const socialFields={
 export function characterKey(u){return u.cid??u.character_id??null}
 const far='Hai bạn đã ở quá xa.'
 const lost='Người kia đã rời cảnh hoặc đổi quyền điều khiển.'
+const wait='Hãy đợi một lát trước khi chào lại.'
+const busy='Người chơi đang bận.'
 const noSpace='Chưa có chỗ đứng phù hợp.'
 const pairKey=(m,n)=>m.id+'/'+n.id
 const between=(m,n)=>dist(m.actor.position,n.actor.position)
@@ -20,12 +22,12 @@ export class Meetings{
  sessions=new Set()
  cooldown=new Map()
  attempts=new Map()
- constructor(getWorld,members,connected,send,mark){
-  Object.assign(this,{getWorld,members,connected,send,mark})
+ constructor(getWorld,members,connected,send,mark,human){
+  Object.assign(this,{getWorld,members,connected,send,mark,human})
  }
  available(m){
   const p=m?.owner
-  return !!(!m?.action&&!m?.chat&&!m?.switching&&m?.controller==='Human'&&p?.social&&p.outdoors&&p.m===m&&this.connected(p,Date.now())&&
+  return !!(!m?.action&&!m?.chat&&!m?.switching&&m?.controller==='Human'&&this.human(m)&&!!p&&p.uid===m.uid&&!!m.ticket&&p.social&&p.outdoors&&p.m===m&&this.connected(p,Date.now())&&
    p.map===this.getWorld().map.version&&this.members.get(m.id)===m)
  }
  state(m){
@@ -41,10 +43,10 @@ export class Meetings{
   const p=m.owner
   if(p?.social&&p.m===m&&!p.closed)this.send(p,{type:'social',seat:p.control,event,...data})
  }
- pin(m){return {member:m.id,uid:m.uid,character:m.cid,actor:m.actor,seat:m.owner.control,ticket:m.ticket}}
+ pin(m){return {member:m.id,uid:m.uid,character:m.cid,instance:m.instanceId,actor:m.actor,seat:m.owner.control,ticket:m.ticket}}
  valid(m,x){
   return this.available(m)&&x.member===m.id&&x.uid===m.uid&&x.character===m.cid&&
-    x.actor===m.actor&&x.seat===m.owner.control&&m.ticket===x.ticket
+    x.instance===m.instanceId&&x.actor===m.actor&&x.seat===m.owner.control&&m.ticket===x.ticket
  }
  notify(s){
   const {a,b,phase,id}=s
@@ -83,13 +85,24 @@ export class Meetings{
   const s=m.meeting
   return !!s&&!(s.phase==='invite'&&s.b===m)
  }
- canInvite(a,b){
-  const now=Date.now()
+ canInvite(a,b,now,commit=false){
   if(this.cooldown.get(pairKey(a,b))>now)return false
   const recent=(this.attempts.get(a.uid)||[]).filter(t=>now-t<30000)
   if(recent.length>=4)return false
-  this.attempts.set(a.uid,[...recent,now])
+  if(commit)this.attempts.set(a.uid,[...recent,now])
   return true
+ }
+ // Chuyển đúng phiên đã ghim sang lời chào một lần. Không tạo phiên thứ hai khi đến nơi.
+ invite(s,now){
+  const {a,b}=s
+  if(!this.sessions.has(s)||s.phase!=='approach'||a.meeting!==s)return
+  if(now>=s.until||!this.valid(a,s.from)||!this.valid(b,s.to)||a.uid===b.uid)return this.close(s,lost)
+  if(b.meeting)return this.close(s,busy)
+  if(between(a,b)>12)return this.close(s,far)
+  if(!this.canInvite(a,b,now,true))return this.close(s,wait)
+  this.getWorld().stop(a.actor)
+  s.phase='invite';s.until=now+15000;b.meeting=s
+  this.notify(s)
  }
  command(p,v,now){
   const a=p.m,w=this.getWorld()
@@ -107,23 +120,27 @@ export class Meetings{
   if(v.op==='greet'||v.op==='approach'){
    const b=[...this.members.values()].find(m=>m.actor.id===v.target&&m.ticket===v.ticket)
    if(!this.available(b)||a===b||a.uid===b.uid)return fail(lost)
-   if(s?.phase==='invite'&&s.a===b&&s.b===a)return now>=s.until?this.expire(s):this.notify(s)
-   const onWay=s?.phase==='approach'&&s.b===b
-   if(b.meeting||s&&!onWay)return fail('Người chơi đang bận.')
-   if(v.op==='approach'){
-    if(onWay)return
-    if(between(a,b)<=12)return fail('Đã ở gần. Hãy bấm 👋 Xin chào.')
+   if(s?.phase==='invite'&&s.a===b&&s.b===a)return now>=s.until?this.expire(s):fail('Bạn đã nhận lời chào.')
+   if(v.autoGreet!==undefined&&typeof v.autoGreet!=='boolean')return fail(lost)
+   if(s?.phase==='approach'&&s.b===b){
+    if(v.op==='greet'&&between(a,b)<=12)return this.invite(s,now)
+    return
+   }
+   if(b.meeting||s)return fail(busy)
+   const near=between(a,b)<=12
+   if(!near&&v.op==='greet'&&!v.autoGreet)return fail(far)
+   if(near&&v.op==='approach'&&!v.autoGreet)return fail('Đã ở gần. Hãy chọn Xin chào.')
+   if(!this.canInvite(a,b,now,near))return fail(wait)
+   if(!near){
     if(now-(a.lastApproach||0)<1200)return fail('Hãy chờ một chút.')
     a.lastApproach=now
     const goal=nearby(w,a.actor,b.actor)
     if(!goal||!w.request(a.actor,goal,{meeting:'run',accept:true})){this.mark();return fail(noSpace)}
     const trip=this.open(a,b,'approach',120000)
+    trip.autoGreet=v.autoGreet===true
     trip.aim=[...b.actor.position]
     return
    }
-   if(between(a,b)>12)return fail(far)
-   if(!this.canInvite(a,b))return fail('Hãy đợi một lát trước khi chào lại.')
-   if(onWay)this.close(s)
    w.stop(a.actor)
    this.open(a,b,'invite',15000)
    return
@@ -186,9 +203,10 @@ export class Meetings{
    if(now>=s.until){this.expire(s);continue}
    if(s.phase==='walk')this.walk(s,now)
    if(s.phase!=='approach')continue
-   if(b.meeting){this.close(s,'Người chơi đang bận.');continue}
+   if(a.meeting!==s||b.meeting){this.close(s,busy);continue}
+   if(s.autoGreet&&between(a,b)<=12){this.invite(s,now);continue}
    if(dist(s.aim,b.actor.position)>2.2&&between(a,b)>3.4){
-    if(s.retries>=2){this.close(s,'Người chơi đã di chuyển.');continue}
+    if(!s.autoGreet&&s.retries>=2){this.close(s,'Người chơi đã di chuyển.');continue}
     if(now<s.nextAim)continue
     const goal=nearby(w,a.actor,b.actor)
     if(!goal||!w.request(a.actor,goal,{meeting:'run',accept:true})){this.close(s,noSpace);continue}

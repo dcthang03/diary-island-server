@@ -35,9 +35,9 @@ function send(p,obj){
  p.ws.send(payload)
 }
 const connected=(p,now)=>p&&!p.closed&&p.ws.readyState===1&&p.verified&&p.synced&&p.deadline>now
-const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true})
 // Một ghế mạng có thể vẫn kết nối ở chế độ quan sát. Chỉ ghế Human đã xác minh mới phát lệnh.
 const human=m=>m?.controller==='Human'&&m.actor.instanceId===m.instanceId&&m.controlRevision>=(settings?.version??0)
+const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true},human)
 const actions=new ActionRoom(()=>world,()=>settings,()=>{dirty=true})
 const talks=new Talks({world:()=>world,room:()=>npcs,send,human,connected,actions,project:data.config.project,mark:()=>{dirty=true}})
 let catalogTimer,carRevision=0
@@ -145,7 +145,7 @@ function publish(single=null,full=false){
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
   if(p.social&&active)f.contacts=contacts
   actions.frame(p,f)
-  if(full){f.face=true;f.npcTalk=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="NPC-4J";announce()}
+  if(full){f.hud=2;f.face=true;f.npcTalk=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="NPC-4J";announce()}
   p.sentConfig=configVersion
   send(p,f)
   if(full&&active)talks.resume(p)
@@ -471,7 +471,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1})
+  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'){
