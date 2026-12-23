@@ -99,7 +99,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4G+4H'})
+    assert.deepEqual(await health.json(),{ready:true,version:'CF-04I'})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -185,4 +185,34 @@ test('the owner controls the existing Captain', async t => {
   assert.equal((await fetch(base+'/character-config',{headers:{origin:'https://other.example'}})).status,403)
   owner.send({op:'logout'})
   await once(owner.ws,'close')
+})
+
+test('CF-04I · đổi nhân vật tại chỗ, chỉ Owner, cùng ghế và số người',async t=>{
+  const a=await join(t,'captain'), b=await join(t,'A')
+  const choice={characterId:'worker',assetVersion:3}
+  b.command('carSwitch',choice)
+  assert.equal((await b.next('carResult')).ok,false)
+  await until(()=>a.frame.online===2)
+  const {seat,own,people}=a.frame, body=f=>f.people.find(x=>x[0]===own)
+  assert.equal(a.frame.carSwitch??a.events.find(f=>f.full).carSwitch,true)
+  const pose=body(a.frame).slice(4,7)
+  a.command('carSwitch',choice)
+  assert.equal((await a.next('carResult')).ok,true)
+  await until(()=>body(b.frame)?.[19]==='worker')
+  for(const f of [a.frame,b.frame]){
+    const row=body(f)
+    assert.equal(f.online,2)
+    assert.equal(f.people.length,people.length)
+    assert.deepEqual(row.slice(4,7),pose)
+    assert.equal(row[3],'Công nhân')
+    assert.equal(row[7],'Idle')
+    assert.deepEqual(row.slice(17),[1.7,5.2,'worker',3,3.5])
+  }
+  assert.equal(a.frame.seat,seat)
+  assert.equal(a.frame.own,own)
+  a.send({op:'logout'})
+  await once(a.ws,'close')
+  const fresh=await join(t,'captain')
+  assert.equal(body(fresh.frame)[19],'worker')
+  for(const c of [fresh,b])c.send({op:'logout'})
 })

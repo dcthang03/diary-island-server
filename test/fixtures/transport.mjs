@@ -16,6 +16,7 @@ globalThis.WebSocket = class extends EventTarget {
   close() { this.readyState = 3 }
 }
 
+let selection=null
 globalThis.fetch = async (uri, options) => {
   const url = new URL(uri)
   if (url.origin !== 'https://fixture.supabase.co') throw Error('Unexpected host')
@@ -51,7 +52,18 @@ globalThis.fetch = async (uri, options) => {
       return reply([{id:membership, island_id:'isle', user_id:id, role,
         status:name === 'pending' ? 'pending' : 'active'}])
     case 'POST /rest/v1/rpc/my_residence': return reply([{...profile, role}])
-    case 'GET /rest/v1/diary_character_preferences': return reply([])
+    case 'POST /rest/v1/rpc/car_owner_choice': {
+      const {p_character:cid,p_member,p_expected}=JSON.parse(options.body)
+      if(role!=='owner'||p_member!==membership)return reply({},403)
+      if(!cid)return reply(selection)
+      if(cid!=='worker'||p_expected!==3)return reply({},400)
+      selection={characterId:cid,characterName:'Công nhân',characterType:'resident',assetVersion:3,
+        metadata:{characterScale:3.5},status:'published',visibility:'members',
+        animations:['idle','walk','run'].map((animationKey,i)=>({animationKey,characterId:cid,
+          metadata:{format:'car-atlas-v1'},directions:16,enabled:true,duration:1,
+          defaultMovementSpeed:[0,1.7,5.2][i],defaultAnimationPlaybackSpeed:1}))}
+      return reply(selection)
+    }
     case 'POST /rest/v1/rpc/npc4d_get_character':
       if (JSON.parse(options.body).p_member !== membership) throw Error('Wrong membership')
       return reply({...profile, result:'ok', appearance_id:name === 'missing' ? null :

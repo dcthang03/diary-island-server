@@ -25,7 +25,7 @@ export class Meetings{
  }
  available(m){
   const p=m?.owner
-  return !!(p?.social&&p.outdoors&&p.m===m&&this.connected(p,Date.now())&&
+  return !!(!m?.switching&&p?.social&&p.outdoors&&p.m===m&&this.connected(p,Date.now())&&
    p.map===this.getWorld().map.version&&this.members.get(m.id)===m)
  }
  state(m){

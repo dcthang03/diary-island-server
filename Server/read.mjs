@@ -3,7 +3,7 @@ import {runtime} from './runtime.mjs'
 import {prepare} from '../Shared/world.mjs'
 export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
-const allowed=new Set(['POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','GET /rest/v1/diary_character_preferences','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/npc4d_get_character'])
+const allowed=new Set(['POST /rest/v1/rpc/car_owner_choice','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/npc4d_get_character'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
 function client(jwt){
  return createClient(cloud.url,cloud.publishableKey,{
@@ -64,6 +64,15 @@ export function watch(onMember,onHouse,onSettings){
   .subscribe(status=>{if(status==='SUBSCRIBED')onSettings()})
  return ()=>db.removeChannel(channel)
 }
+export async function ownerChoice(token,member,id=null,version=null){
+ const car=await read(client(token).rpc('car_owner_choice',{p_member:member,p_character:id,p_expected:version}),'car')
+ if(!id&&!car)return null
+ if(!car || (id && (car.characterId!==id||car.assetVersion!==version)) ||
+    car.status!=='published' || car.visibility!=='members' || car.metadata?.ownerSelectable===false ||
+    !['idle','walk','run'].every(key=>car.animations?.some(a=>a.enabled&&a.animationKey===key&&
+     a.characterId===car.characterId&&a.directions===16&&a.metadata?.format==='car-atlas-v1')))throw Error('car')
+ return car
+}
 export async function verify(token){
  if(typeof token!=='string'||token.length>7000||!/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token))throw new Denied('expired')
  const api=client(token)
@@ -78,11 +87,11 @@ export async function verify(token){
  if(!m?.id||m.user_id!==uid||m.island_id!==id||m.status!=='active'||!['owner','manager','resident'].includes(m.role))throw new Denied('member')
  const r=await read(api.rpc('my_residence').maybeSingle())
  if(!r||r.user_id!==uid||r.membership_id!==m.id||r.island_id&&r.island_id!==id||r.role&&r.role!==m.role)throw new Denied('member')
- let model
+ let model,car
  if(m.role==='owner'){
-  const pref=await read(api.from('diary_character_preferences').select('appearance_id').eq('user_id',uid).eq('membership_id',m.id).maybeSingle())
-  model=pref?.appearance_id??'NPC_001'
-  if(!['NPC_001','RES_M001','RES_F001'].includes(model))throw new Denied('character')
+  // Giữ nguyên thực thể thuyền trưởng để không sinh thêm người hoặc đổi ID mô phỏng.
+  model='NPC_001'
+  try{car=await ownerChoice(token,m.id)}catch{car=undefined}
  }else{
   const a=await read(api.rpc('npc4d_get_character',{p_member:m.id}))
   if(!a||a.result!=='ok'||a.user_id!==uid||a.membership_id!==m.id||a.display_name!==r.display_name)throw new Denied('member')
@@ -90,7 +99,7 @@ export async function verify(token){
   if(!['RES_M001','RES_F001'].includes(model))throw new Denied('character')
  }
  if(typeof r.display_name!=='string'||!r.display_name.trim()||r.display_name.includes('@')||[m.id,uid].includes(r.display_name))throw new Denied('name')
- return {uid,member:m.id,role:m.role,name:r.display_name,model,expiry}
+ return {uid,member:m.id,role:m.role,name:r.display_name,model,expiry,car,cid:car?.characterId}
 }
 export async function wall(jwt,site){
  const data=await read(client(jwt).rpc('community_read',{p_island:island,p_view:'wall',p_target:site.remote.id,p_before:null,p_cursor:null}))

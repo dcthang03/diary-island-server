@@ -1,4 +1,4 @@
-import {clientAnimation,simulationClip} from './car.mjs'
+import {clientAnimation,simulationClip,canSwitch,setCharacter} from './car.mjs'
 import http from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {WebSocketServer} from 'ws'
@@ -81,6 +81,7 @@ function publish(single=null,full=false){
   const clip=simulationClip(a)
   const row=[a.id,a.rank,a.appearanceId,a.displayName,...a.position.map(round),a.direction,clip,clip===a.state?round(a.phase):0,a.wait,a.command,a.rev,status,!!t?.run,a.lastEvent?.kind||'',k,
    a.animationFps?.[clip.toLowerCase()]??null,a.motion.walkSpeed,a.motion.runSpeed]
+  if(a.car)row.push(a.car.characterId,a.car.assetVersion,a.visualScale)
   return {a,k,row}
  })
  const configVersion=w.people.every(a=>a.configVersion===settings.version)?settings.version:null
@@ -98,7 +99,7 @@ function publish(single=null,full=false){
   }
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
   if(p.social&&active)f.contacts=contacts
-  if(full){f.social=true;f.pointNow=true;f.serverVersion="NPC-4G+4H";announce()}
+  if(full){f.carSwitch=p.m.role==='owner';f.social=true;f.pointNow=true;f.serverVersion="CF-04I";announce()}
   p.sentConfig=configVersion
   send(p,f)
  }
@@ -107,7 +108,8 @@ function publish(single=null,full=false){
 function dropActor(m){
  meetings.leave(m)
  if(m.actor===world.captain){
-  world.stop(m.actor);m.actor.displayName=captain.name
+  world.stop(m.actor);m.actor.displayName=captain.name;m.actor.car=null
+  settings?.bind({actor:m.actor})
  }else world.remove(m.actor)
  settings?.personal.delete(m.id)
  members.delete(m.id)
@@ -144,12 +146,16 @@ function take(p){
  m.owner=p;m.until=0;p.control=randomUUID()
  dirty=true
 }
-function attach(p,u){
+function attach(p,u,started){
  if(!['owner','manager','resident'].includes(u.role)||!['RES_M001','RES_F001','NPC_001'].includes(u.model)||u.model==='NPC_001'&&u.role!=='owner')throw Error('member')
  let m=members.get(u.member)
  if([...members.values()].some(other=>other.uid===u.uid&&other.id!==u.member))throw Error('member')
  if(m&&m.uid!==u.uid)throw Error('member')
  if(u.model==='NPC_001'&&[...members.values()].some(n=>n!==m&&n.actor===world.captain))throw Error('member')
+ if(m&&u.role==='owner'&&(u.car===undefined||m.switching||m.switchedAt>=started)){
+  u.car=m.actor.car
+  u.cid=m.cid
+ }
  if(m&&(m.cid!==characterKey(u)||m.actor.appearanceId!==u.model))meetings.leave(m,'Nhân vật đã thay đổi.')
  if(!m){
   if(rank===98)rank++
@@ -168,8 +174,13 @@ function attach(p,u){
    for(const s of peers)if(s.m===m)s.control=randomUUID()
   }else model(a,u.model)
  }
+ m.name=u.name;m.role=u.role
+ if(m.actor.car?.characterId!==u.car?.characterId||m.actor.car?.assetVersion!==u.car?.assetVersion){
+  if(m.actor.car?.characterId!==u.car?.characterId)world.stop(m.actor)
+  m.actor.configModel=null
+ }
+ setCharacter(m,u.car)
  m.cid=characterKey(u)
- m.actor.displayName=u.name
  p.m=m;p.verified=true;p.deadline=Math.min(Date.now()+90000,u.expiry)
  p.due=Date.now()+55000
  if(!m.owner)take(p)
@@ -185,14 +196,14 @@ async function check(p,token,force=false){
  if(p.closed||p.checking||!ready||draining)return
  let timeout
  p.checking=true
- const before=p.m
+ const before=p.m,started=performance.now()
  if(force&&before)pause(p)
  try{
   const u=await Promise.race([data.verify(token),new Promise((_,bad)=>{timeout=setTimeout(()=>bad(Error('timeout')),12000).unref()})])
   if(p.closed||p.pending||draining)return
   if(before&&(u.uid!==before.uid||u.member!==before.id))return deny(p,'changed')
   if(!ready)return deny(p,'network',false)
-  attach(p,u)
+  attach(p,u,started)
   p.token=token
   if(!before||p.m.actor.configVersion!==settings.version||p.m.actor.configModel!==u.model){
    settings.bind(p.m)
@@ -260,6 +271,25 @@ function startWatching(){
  if(draining||watchStop)return
  watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings)
 }
+async function switchCharacter(p,b,now){
+ const m=p.m,a=m.actor,seat=p.control
+ const reply=ok=>send(p,{type:'carResult',seat,seq:b.seq,ok})
+ if(draining||!canSwitch(p,b,now)||a!==world.captain)return reply(false)
+ m.switching=true;m.lastSwitch=now
+ try{
+  const car=await data.ownerChoice(p.token,m.id,b.characterId,b.assetVersion)
+  if(!connected(p,Date.now())||draining||!ready||p.m!==m||m.owner!==p||seat!==p.control||
+     m.role!=='owner'||a!==m.actor||m.meeting||world.map.version!==b.map)return reply(false)
+  world.stop(a)
+  a.phase=0;a.trace=[]
+  setCharacter(m,car)
+  m.switchedAt=performance.now()
+  settings.bind(m)
+  publish()
+  reply(true)
+ }catch{reply(false)}
+ finally{m.switching=false}
+}
 function receive(p,b){
  if(p.closed)return
  const now=Date.now()
@@ -300,6 +330,8 @@ function receive(p,b){
  if(b.epoch!==epoch||b.map!==world.map.version||b.seat!==p.control||b.id!==a.id)return reject('stale')
  if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
  p.seq=b.seq
+ if(b.op==='carSwitch')return void switchCharacter(p,b,now)
+ if(m.switching)return reject('busy')
  if(social){
   if(!p.social||m.owner!==p||Object.keys(b).some(k=>!['op','epoch','map','id','seq','seat',...socialFields[b.op]].includes(k)))return reject('format')
   return meetings.command(p,b,now)
@@ -363,7 +395,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4G+4H'})
+  return end(ok?200:503,{ready:ok,version:'CF-04I'})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'){
@@ -483,6 +515,6 @@ process.once('SIGTERM',shutdown)
 process.once('SIGINT',shutdown)
 server.on('error',()=>{console.error('Server could not listen');process.exit(1)})
 server.listen(port,bind,()=>{
- console.log('Diary Island Server NPC-4G+4H listening on port',port)
+ console.log('Diary Island Server CF-04I listening on port',port)
  reload()
 })

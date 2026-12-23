@@ -9,16 +9,17 @@ const valid = (n, min, max) => Number.isFinite(n) && n >= min && n <= max &&
 // Dữ liệu đến từ RPC chỉ đọc, tuyệt đối không dùng giá trị trong gói điều khiển.
 export function validateSettings(data, island, member) {
   if (!data || data.island !== island || !Number.isSafeInteger(data.version) || data.version < 0 ||
-      typeof data.hasMembers !== 'boolean' || !Array.isArray(data.rules) || data.rules.length > 20) throw Error('settings')
+      typeof data.hasMembers !== 'boolean' || !Array.isArray(data.rules) || data.rules.length > 20 + 4*new Set(data.rules.filter(r=>r?.target?.startsWith('character:')).map(r=>r.target)).size) throw Error('settings')
   const rules = new Map()
   for (const row of data.rules) {
     const {target, activity, movement, playback} = row
     const key = target+'|'+activity
-    if ((!common.includes(target) && !(member && target === 'member:'+member)) ||
+    if ((!common.includes(target) && !(member && target === 'member:'+member) && !/^character:[A-Za-z0-9_-]{1,96}$/.test(target)) ||
         !['',...activities].includes(activity) || rules.has(key) ||
         (movement !== undefined && (activity === 'idle' || !valid(movement,.1,5))) ||
         (playback !== undefined && !valid(playback,.25,3)) ||
-        (movement === undefined && playback === undefined)) throw Error('rule')
+        (row.characterScale!==undefined&&(!Number.isFinite(row.characterScale)||row.characterScale<=0||row.characterScale>10)) ||
+        (movement === undefined && playback === undefined && row.characterScale===undefined)) throw Error('rule')
     rules.set(key,row)
   }
   return {rules, version:data.version, hasMembers:data.hasMembers}
@@ -26,20 +27,35 @@ export function validateSettings(data, island, member) {
 
 export function configure(actor, snapshot, id) {
   const npc = actor.appearanceId === 'NPC_001'
-  const targets = npc ? ['global','type:npc','npc:NPC_001'] : ['global','type:resident','member:'+id]
+  const car=actor.car
+  const legacy=car?.metadata?.appearanceId==='NPC_001'
+  const custom=car&&!legacy
+  const targets = custom
+    ? ['global',car.characterType==='NPC'?'type:npc':'type:resident','character:'+car.characterId]
+    : npc ? ['global','type:npc','npc:NPC_001'] : ['global','type:resident','member:'+id]
   const base = npc ? captainMotion : banks.get(actor.appearanceId).atlas.motion
   const motion = {...base}, fps = {}
+  let scale=car?.metadata?.characterScale
+  if(!Number.isFinite(scale)||scale<=0||scale>10)scale=base.visualScale
   for (const activity of activities) {
+    const clip=custom&&car.animations.find(a=>a.animationKey===activity)
     let movement = 1, playback
     for (const task of ['',activity]) for (const target of targets) {
       const row = snapshot.rules.get(target+'|'+task)
+      scale = row?.characterScale ?? scale
       movement = row?.movement ?? movement
       playback = row?.playback ?? playback
     }
-    if (activity !== 'idle') motion[activity+'Speed'] = base[activity+'Speed'] * movement
+    const speed=clip?.defaultMovementSpeed
+    if (activity !== 'idle') motion[activity+'Speed'] = (Number.isFinite(speed)&&speed>0&&speed<=30?speed:base[activity+'Speed']) * movement
     // Không có ghi đè thì giữ nhịp theo sải chân của atlas cũ.
-    if (playback !== undefined) fps[activity] = actor.atlas.fps * playback
+    if(clip&&Number.isFinite(clip.duration)&&clip.duration>0){
+      const state=activity[0].toUpperCase()+activity.slice(1)
+      fps[activity]=actor.atlas.clips[state]/clip.duration*(playback??clip.defaultAnimationPlaybackSpeed??1)
+    }else if (playback !== undefined) fps[activity] = actor.atlas.fps * playback
   }
+  if(car)motion.characterId=car.characterId
+  if(scale)actor.setVisualScale?.(scale)
   actor.motion = motion
   actor.animationFps = fps
   actor.configVersion = snapshot.version
@@ -56,7 +72,10 @@ export class LiveSettings {
   }
   get version() { return this.current?.version ?? null }
   bind(m) {
-    if (!this.current) return
+    if (!this.current) {
+      configure(m.actor,{rules:new Map(),version:null},m.id)
+      return
+    }
     const cached = this.personal.get(m.id)
     configure(m.actor,cached ?? this.current,m.id)
     if (this.current.hasMembers && m.actor !== this.world.captain && !cached) {
