@@ -2,6 +2,7 @@ import http from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {WebSocketServer} from 'ws'
 import {World,build,model,HZ,captain} from '../Shared/world.mjs'
+import {Meetings,characterKey,socialFields} from './meetings.mjs'
 import * as data from './read.mjs'
 const {port,bind,hosts,origins}=data.config
 let draining=false
@@ -17,10 +18,55 @@ function send(p,obj){
  p.lastOutput=Date.now()
  p.ws.send(payload)
 }
-const online=()=>[...members.values()].filter(m=>m.owner&&m.owner.synced&&m.owner.verified).length
+const connected=(p,now)=>p&&!p.closed&&p.ws.readyState===1&&p.verified&&p.synced&&p.deadline>now
+const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true})
+function controllers(){
+ const now=Date.now()
+ return [...members.values()].filter(m=>connected(m.owner,now))
+}
+const online=()=>controllers().length
+function pingMs(p,now){
+ const samples=p.samples.filter(s=>now-s.at<10000).map(s=>s.ms).sort((a,b)=>a-b)
+ const i=samples.length>>1
+ return samples.length?Math.round((samples[i]+samples[(samples.length-1)>>1])/2):null
+}
+function probe(p){
+ const nonce=randomUUID(),now=performance.now()
+ for(const [id,start] of p.probes)if(now-start>6500)p.probes.delete(id)
+ p.probes.set(nonce,now)
+ p.ws.ping(nonce)
+}
+function freshProbe(p){
+ // A resumed or newly authenticated client must wait for a new round trip.
+ p.samples.length=0;p.probes.clear()
+ probe(p)
+}
+function pong(p,bytes){
+ p.pong=Date.now() // Keep the transport watchdog independent of latency samples.
+ const id=bytes.toString(),start=p.probes.get(id)
+ if(start===undefined)return
+ p.probes.delete(id)
+ const at=performance.now()
+ if(at-start<=6500){
+  p.samples.push({at,ms:at-start})
+  if(p.samples.length>5)p.samples.shift()
+ }
+}
+function presence(){
+ if(!ready||draining)return
+ const now=performance.now(),roster=controllers().map(m=>[m.actor.id,pingMs(m.owner,now)])
+ for(const p of peers)if(connected(p,Date.now())&&p.m)
+  send(p,{type:'presence',epoch,map:world.map.version,seat:p.control,online:roster.length,ping:pingMs(p,now),roster})
+}
+let presenceQueued=false
+function announce(){
+ if(presenceQueued)return
+ presenceQueued=true
+ queueMicrotask(()=>{presenceQueued=false;presence()})
+}
 function publish(single=null,full=false){
  if(!ready||draining)return
- const users=online(),w=world
+ const users=online(),w=world,contacts=meetings.roster()
  const rows=w.people.map(a=>{
   const t=a.trip
   const status=!t?'idle':t.pending?'preview':t.bay?'yield':t.run?'run':'walk'
@@ -40,11 +86,14 @@ function publish(single=null,full=false){
    p.paths.set(a.id,k)
   }
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
+  if(p.social&&active)f.contacts=contacts
+  if(full){f.social=true;f.pointNow=true;f.serverVersion="NPC-4G+4H";announce()}
   send(p,f)
  }
  if(!single){for(const a of w.people)a.trace=[];dirty=false}
 }
 function dropActor(m){
+ meetings.leave(m)
  if(m.actor===world.captain){
   world.stop(m.actor);m.actor.displayName=captain.name
  }else world.remove(m.actor)
@@ -52,10 +101,12 @@ function dropActor(m){
  dirty=true
 }
 function detach(p,immediate=false){
+ if(p.m)announce()
  const m=p.m
  p.synced=p.verified=false;p.token=null;p.m=null
  if(!m)return
  if(m.owner===p){
+  meetings.leave(m,'Người kia đã ngắt kết nối.')
   world.stop(m.actor,'disconnect');m.owner=null;m.until=Date.now()+grace
   if(immediate){
    const next=[...peers].find(s=>s.m===m&&s.verified&&s.synced)
@@ -73,7 +124,9 @@ function deny(p,why,now=true){
  p.ws.close(why==='network'?4010:4003)
 }
 function take(p){
+ announce()
  const m=p.m,old=m.owner
+ meetings.leave(m,'Phiên điều khiển đã thay đổi.')
  if(old&&old!==p){old.control=randomUUID();send(old,{type:'watch'})}
  m.owner=p;m.until=0;p.control=randomUUID()
  dirty=true
@@ -84,6 +137,7 @@ function attach(p,u){
  if([...members.values()].some(other=>other.uid===u.uid&&other.id!==u.member))throw Error('member')
  if(m&&m.uid!==u.uid)throw Error('member')
  if(u.model==='NPC_001'&&[...members.values()].some(n=>n!==m&&n.actor===world.captain))throw Error('member')
+ if(m&&(m.cid!==characterKey(u)||m.actor.appearanceId!==u.model))meetings.leave(m,'Nhân vật đã thay đổi.')
  if(!m){
   if(rank===98)rank++
   const n=++rank
@@ -101,6 +155,7 @@ function attach(p,u){
    for(const s of peers)if(s.m===m)s.control=randomUUID()
   }else model(a,u.model)
  }
+ m.cid=characterKey(u)
  m.actor.displayName=u.name
  p.m=m;p.verified=true;p.deadline=Math.min(Date.now()+90000,u.expiry)
  p.due=Date.now()+55000
@@ -108,8 +163,9 @@ function attach(p,u){
  dirty=true
 }
 function pause(p){
+ announce()
  p.verified=false
- if(p.m?.owner===p){world.stop(p.m.actor);dirty=true}
+ if(p.m?.owner===p){meetings.leave(p.m,'Đang xác minh lại quyền điều khiển.');world.stop(p.m.actor);dirty=true}
  send(p,{type:'checking'})
 }
 async function check(p,token,force=false){
@@ -141,8 +197,9 @@ async function check(p,token,force=false){
  }
 }
 function requestMap(p){
+ if(p.m?.owner===p)meetings.leave(p.m)
  p.synced=false;p.until=Date.now()+30000
- send(p,{type:'map',map:world.map.version})
+ send(p,{type:'map',map:world.map.version,social:true})
 }
 async function reload(){
  if(draining)return
@@ -153,6 +210,7 @@ async function reload(){
    if(draining)return
    if(world?.map.key!==raw.key){
     ready=false
+    for(const m of members.values())meetings.leave(m,'Bản đồ vừa thay đổi.')
     for(const p of peers)if(p.verified){p.synced=false;send(p,{type:'loading'})}
     const map=build(raw)
     if(!world)world=new World(map,epoch)
@@ -198,19 +256,28 @@ function receive(p,b){
  if(!p.verified||!ready||now>=p.deadline)return
  if(b.op==='ready'){
   if(b.map!==world.map.version)return requestMap(p)
+  if(p.synced&&p.m.owner===p)meetings.leave(p.m)
+  p.social=b.social===true
+  p.outdoors=p.social&&b.outdoors===true
   p.map=b.map;p.synced=true
   startWatching()
+  freshProbe(p)
   publish(p,true);dirty=true
   return
  }
  if(!p.synced)return
- if(b.op==='sync'){publish(p,true);return}
+ if(b.op==='sync'){freshProbe(p);publish(p,true);return}
  const m=p.m,a=m.actor
- const reject=reason=>send(p,{type:'reject',reason})
+ const social=typeof b.op==='string'&&Object.hasOwn(socialFields,b.op)
+ const reject=reason=>send(p,social?{type:'social',event:'problem',seat:p.control,seq:b.seq,message:'Thao tác không còn phù hợp.'}:{type:'reject',reason,seq:b.seq})
  if(b.epoch!==epoch||b.map!==world.map.version||b.seat!==p.control||b.id!==a.id)return reject('stale')
  if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
  p.seq=b.seq
- const fields={wall:['house'],take:[],point:['goal'],door:['house'],confirm:['cmd','rev'],cancel:['cmd','rev']}
+ if(social){
+  if(!p.social||m.owner!==p||Object.keys(b).some(k=>!['op','epoch','map','id','seq','seat',...socialFields[b.op]].includes(k)))return reject('format')
+  return meetings.command(p,b,now)
+ }
+ const fields={wall:['house'],take:[],point:['goal'],pointNow:['goal'],door:['house'],confirm:['cmd','rev'],cancel:['cmd','rev']}
  if(!Object.hasOwn(fields,b.op)||Object.keys(b).some(k=>!['op','epoch','map','id','seq','seat',...fields[b.op]].includes(k)))return reject('format')
  if(b.op==='wall'){
   const site=world.map.list.find(e=>e.parcel.parcelId===b.house)
@@ -227,10 +294,14 @@ function receive(p,b){
   return
  }
  if(m.owner!==p)return reject('readonly')
+ if(meetings.locked(m)){
+  send(p,{type:'social',event:'blocked',seat:p.control,seq:b.seq,message:'Hãy kết thúc tương tác trước khi di chuyển.'})
+  return
+ }
  let ok=false
- if(b.op==='point'){
+ if(b.op==='point'||b.op==='pointNow'){
   if(!Array.isArray(b.goal)||b.goal.length!==2||!b.goal.every(x=>Number.isFinite(x)&&Math.abs(x)<384))return reject('point')
-  ok=world.request(a,b.goal)
+  ok=world.request(a,b.goal,{accept:b.op==='pointNow'})
  }else if(b.op==='door'){
   const site=world.map.list.find(e=>e.parcel.parcelId===b.house)
   if(!site)return reject('door')
@@ -243,7 +314,19 @@ function receive(p,b){
  }
  publish()
  if(!ok)return reject('route')
- send(p,{type:'ok',seat:p.control,cmd:a.command,follow:!!a.trip?.run&&!a.trip.pending})
+ send(p,{type:'ok',seq:b.seq,rev:a.rev,seat:p.control,cmd:a.command,follow:!!a.trip?.run&&!a.trip.pending})
+}
+// Bound anonymous reads even when the listener sits behind a shared proxy.
+let credit=120,updated=performance.now()
+const sockets=new WeakMap()
+function allowRead(socket){
+ const now=performance.now(),b=sockets.get(socket)||{at:now,left:8}
+ credit=Math.min(120,credit+(now-updated)*.012);updated=now
+ b.left=Math.min(8,b.left+(now-b.at)*.001);b.at=now
+ sockets.set(socket,b)
+ if(credit<1||b.left<1)return false
+ credit--;b.left--
+ return true
 }
 const server=http.createServer((req,res)=>{
  const end=(status,body)=>{
@@ -253,10 +336,10 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4E3A'})
+  return end(ok?200:503,{ready:ok,version:'NPC-4G+4H'})
  }
  if(!hosts.has(req.headers.host))return end(403)
- if(req.url!=='/island')return end(404)
+ if(req.url!=='/island'&&req.url!=='/presence')return end(404)
  const origin=req.headers.origin
  if(origin!==undefined){
   if(!origins.has(origin))return end(403)
@@ -264,6 +347,10 @@ const server=http.createServer((req,res)=>{
   res.setHeader('Vary','Origin')
  }
  if(!ready||draining)return end(503)
+ if(req.url==='/presence'){
+  if(!allowRead(req.socket)){res.setHeader('Retry-After','30');return end(429)}
+  return end(200,{online:online()})
+ }
  const {version,signature,houses}=world.map
  return end(200,{version,signature,houses})
 })
@@ -276,9 +363,9 @@ server.on('upgrade',(req,socket,head)=>{
  if(!ready||draining)return reject('503 Service Unavailable')
  if(peers.size>=32||[...peers].filter(p=>!p.verified).length>=5)return reject('429 Too Many Requests')
  hub.handleUpgrade(req,socket,head,ws=>{
-  const p={ws,control:randomUUID(),paths:new Map(),seq:0,no:0,time:Date.now(),pong:Date.now(),allow:30,until:Date.now()+15000}
+  const p={ws,samples:[],probes:new Map(),control:randomUUID(),paths:new Map(),seq:0,no:0,time:Date.now(),pong:Date.now(),allow:30,until:Date.now()+15000}
   peers.add(p)
-  ws.on('pong',()=>p.pong=Date.now())
+  ws.on('pong',bytes=>pong(p,bytes))
   ws.on('message',(bytes,binary)=>{
    if(binary||p.m&&bytes.length>1024&&!p.checking&&!bytes.toString().startsWith('{"op":"auth"'))return deny(p,'format',false)
    try{receive(p,JSON.parse(bytes.toString('utf8')))}catch{deny(p,'format',false)}
@@ -292,10 +379,11 @@ const heartbeat=setInterval(()=>{
  for(const p of peers){
   if(p.closed)continue
   if(now-p.pong>6500||!p.synced&&now>p.until){p.ws.terminate();continue}
-  if(p.ws.readyState===1){p.ws.ping();if(p.verified&&p.synced&&now-p.lastOutput>3500)send(p,{type:'beat'})}
+  if(p.ws.readyState===1){probe(p);if(p.verified&&p.synced&&now-p.lastOutput>3500)send(p,{type:'beat'})}
   if(p.m&&p.verified&&now>=p.deadline)deny(p,'expired')
   else if(p.m&&p.verified&&p.due<=now&&!p.checking)check(p,p.token)
  }
+ if(peers.size)presence()
  if(!peers.size&&watchStop){
   clearTimeout(watchTimer)
   Promise.resolve(watchStop()).catch(()=>{})
@@ -311,6 +399,7 @@ const simulation=setInterval(()=>{
   const s=[...peers].find(p=>p.m===m&&p.verified&&p.synced)
   if(s)take(s);else dropActor(m)
  }
+ meetings.step(now)
  if(dirty)publish()
  while(debt>=1){
   debt--
@@ -352,6 +441,6 @@ process.once('SIGTERM',shutdown)
 process.once('SIGINT',shutdown)
 server.on('error',()=>{console.error('Server could not listen');process.exit(1)})
 server.listen(port,bind,()=>{
- console.log('Diary Island Server NPC-4E3A listening on port',port)
+ console.log('Diary Island Server NPC-4G+4H listening on port',port)
  reload()
 })

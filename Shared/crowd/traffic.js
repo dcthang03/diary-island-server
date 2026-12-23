@@ -68,19 +68,20 @@ export class Traffic{
   if(a.trip||kind==='leave'||kind==='fail')this.emit(a,kind)
   a.trip=null;a.wait=a.speed=0;a.idle(0)
  }
- request(a,p,{site=null,accept=false}={}){
+ request(a,p,{site=null,accept=false,meeting=null}={}){
   this.stop(a)
   a.command=++this.sequence;a.rev=0
   const d=dist(a.position,p)
-  if(!site&&zone(d)==='turn'){
+  if(!meeting&&!site&&zone(d)==='turn'){
    if(d>1e-6)a.direction=bearing(minus(p,a.position),16)
    this.emit(a,'turn');return true
   }
-  const plan=this.grid.plan(a.position,p,!site)
+  const plan=this.grid.plan(a.position,p,!site&&!meeting)
   if(!plan||!this.grid.clear(a.position,plan.path[0])){this.stop(a,'fail');return false}
-  if(dist(a.position,plan.goal)<.18){this.emit(a,'arrive');return true}
-  const run=Math.max(d,dist(a.position,plan.goal),plan.length)>12+1e-8
-  a.trip={path:plan.path.slice(),goal:plan.goal,site,run,pending:run&&!accept,start:this.tick,stuck:false,
+  if(dist(a.position,plan.goal)<(meeting ? .04 : .18)){this.emit(a,'arrive');return true}
+  // Lệnh gặp đã được cả hai đồng ý, kể cả đoạn đi bộ ngắn dưới 3 m.
+  const run=meeting?meeting==='run':Math.max(d,dist(a.position,plan.goal),plan.length)>12+1e-8
+  a.trip={path:plan.path.slice(),goal:plan.goal,site,meeting,run,pending:run&&!accept,start:this.tick,stuck:false,
    avoidUntil:0,retry:0,queue:0}
   this.emit(a,a.trip.pending?'preview':'confirm')
   return true
@@ -292,7 +293,7 @@ export class Traffic{
     t.bay=null
    }
   }
-  this.chooseSlot(a)
+  if(!t.meeting)this.chooseSlot(a)
   if(a.wait>=24&&this.tick>=t.retry){
    t.retry=this.tick+45
    if(!this.pullOut(a)&&!this.yieldAtBend(a))this.bypass(a)

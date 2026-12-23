@@ -1,6 +1,6 @@
 {
   "name": "diary-island-server",
-  "version": "4.0.3-a",
+  "version": "4.0.3-gh",
   "private": true,
   "type": "module",
   "engines": {
