@@ -56,6 +56,11 @@ export function resolveAction(actor,snapshot,id,activity){
     playback=row.playback??playback
     scale=row.characterScale??scale
   }
+  const local=actor.npc?.controls
+  const patch=local&&Object.hasOwn(local,activity)?local[activity]:null
+  movementSpeed=clip?.metadata?.action?.stationary?0:patch?.movementSpeed??movementSpeed
+  playback=patch?.playback??playback
+  scale=local?.['@model']?.characterScale??scale
   return {movementSpeed,animationPlaybackSpeed:playback,scale,clip}
 }
 

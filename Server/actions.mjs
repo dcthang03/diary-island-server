@@ -133,6 +133,12 @@ export class ActionRoom{
   if(!key(b.actionKey)||!m.actionToken||b.catalog!==m.actionToken)return 'stale'
   const row=m.actionRows.get(b.actionKey)
   if(!row||a.car?.characterId!==a.characterId)return 'unavailable'
+  return this.start(m,row,now)
+ }
+ // Tái sử dụng đồng hồ và đồng bộ của NPC-4J, chỉ sau khi đã xác minh nguồn lệnh.
+ start(m,row,now){
+  const a=m.actor
+  if(m.action&&!m.action.interruptible)return 'locked'
   if(now-(m.lastAction??-Infinity)<200)return 'rate'
   const playbackSpeed=this.speed(m,row),startedAt=now+80
   const action={state:'STARTING',actionInstanceId:randomUUID(),actorId:a.id,characterInstanceId:m.instanceId,

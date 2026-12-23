@@ -3,7 +3,7 @@ import {runtime} from './runtime.mjs'
 import {prepare} from '../Shared/world.mjs'
 export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
-const allowed=new Set(['POST /rest/v1/rpc/car_owner_choice','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
+const allowed=new Set(['POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/car_owner_choice','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
 function client(jwt){
  return createClient(cloud.url,cloud.publishableKey,{
@@ -56,13 +56,14 @@ export async function load(){
 export function settings(jwt){
  return read((jwt?client(jwt):db).rpc('icc_runtime'),'settings')
 }
-export function watch(onMember,onHouse,onSettings,onCatalog){
+export function watch(onMember,onHouse,onSettings,onCatalog,onNpcs=()=>{}){
  const hint=fn=>({payload})=>{if(payload?.island_id===island)fn()}
  const channel=db.channel('houses:'+island,{config:{private:false}})
  channel.on('broadcast',{event:'membership_changed'},hint(onMember)).on('broadcast',{event:'house_changed'},hint(onHouse))
   .on('broadcast',{event:'character_settings_changed'},hint(onSettings))
   .on('broadcast',{event:'character_catalog_changed'},hint(onCatalog))
-  .subscribe(status=>{if(status==='SUBSCRIBED')onSettings()})
+  .on('broadcast',{event:'npc_changed'},hint(onNpcs))
+  .subscribe(status=>{if(status==='SUBSCRIBED'){onSettings();onNpcs()}})
  return ()=>db.removeChannel(channel)
 }
 export async function ownerChoice(token,member,id=null,version=null){
@@ -104,4 +105,17 @@ export async function verify(token){
 export async function wall(jwt,site){
  const data=await read(client(jwt).rpc('community_read',{p_island:island,p_view:'wall',p_target:site.remote.id,p_before:null,p_cursor:null}))
  return (data?.items||[]).slice(0,16).map(x=>String(x.content).slice(0,3000))
+}
+
+export const npcWorld=jwt=>read(client(jwt).rpc('npc_runtime'),'npc')
+export const guardNpc=(jwt,b)=>read(client(jwt).rpc('npc_command_guard',{
+ p_npc:b.id,p_version:b.version,p_action:b.action.type
+}),'npc')
+export async function suggestNpc(token,npc,context){
+ const response=await fetch(cloud.url+'/functions/v1/npc-ai',{
+  method:'POST',headers:{Authorization:'Bearer '+token,apikey:cloud.publishableKey,'Content-Type':'application/json'},
+  body:JSON.stringify({npc,context}),redirect:'error',signal:AbortSignal.timeout(35000)
+ })
+ if(!response.ok)throw Error('npc')
+ return response.json()
 }

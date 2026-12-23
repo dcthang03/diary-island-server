@@ -1,3 +1,4 @@
+import {NpcRoom,handleNpc} from './npcs.mjs'
 import {ActionRoom} from './actions.mjs'
 import {face} from './facing.mjs'
 import {clientAnimation,simulationClip,canSwitch,setCharacter} from './car.mjs'
@@ -8,7 +9,11 @@ import {World,build,model,HZ,captain} from '../Shared/world.mjs'
 import {Meetings,characterKey,socialFields} from './meetings.mjs'
 import * as data from './read.mjs'
 import {LiveSettings} from './settings.mjs'
-let settings,settingsTimer
+let settings,settingsTimer,npcs,npcTimer
+function refreshNpcs(){
+ clearTimeout(npcTimer)
+ npcTimer=setTimeout(()=>{if(!draining)void npcs?.refresh(controllers()[0]?.owner.token)},200)
+}
 function refreshSettings(){
  clearTimeout(settingsTimer)
  settingsTimer=setTimeout(()=>settings?.refresh(),250)
@@ -34,6 +39,7 @@ const human=m=>m?.controller==='Human'&&m.actor.instanceId===m.instanceId&&m.con
 const actions=new ActionRoom(()=>world,()=>settings,()=>{dirty=true})
 let catalogTimer,carRevision=0
 function catalogChanged(){
+ refreshNpcs()
  carRevision++
  if(catalogTimer||draining)return
  catalogTimer=setTimeout(()=>{catalogTimer=null;refreshAssignments()},1500)
@@ -47,6 +53,7 @@ function refreshAssignments(){
  }
 }
 function settingsChanged(){
+ npcs?.rebind()
  actions.settingsChanged(Date.now())
  dirty=true
  if([...members.values()].some(m=>m.controlRevision<settings.version))refreshAssignments()
@@ -114,7 +121,8 @@ function publish(single=null,full=false){
   instances[a.id]={instanceId:m.instanceId,characterId:a.characterId,controller:
    m.controller==='Human'&&(!human(m)||!connected(m.owner,Date.now()))?'None':m.controller}
  }
- if(!instances[w.captain.id])instances[w.captain.id]={instanceId:w.captain.instanceId,characterId:w.captain.characterId,controller:'None'}
+ npcs?.describe(instances)
+ if(!npcs?.loaded&&!instances[w.captain.id])instances[w.captain.id]={instanceId:w.captain.instanceId,characterId:w.captain.characterId,controller:'None'}
  const configVersion=w.people.every(a=>a.configVersion===settings.version)?settings.version:null
  for(const p of single?[single]:peers){
   if(!p.verified||!p.synced||!p.m||p.deadline<=Date.now())continue
@@ -123,6 +131,7 @@ function publish(single=null,full=false){
   f.configVersion=configVersion
   // Bổ sung bên cạnh mảng people cũ, tuyệt đối không gửi ID tài khoản hoặc mã thành viên.
   f.instances=instances
+  npcs?.profiles(p,f)
   if(full)p.paths.clear()
   for(const {a,k,row} of rows){
    f.people.push(row)
@@ -201,12 +210,12 @@ function attach(p,u,started,revision){
   if(rank===98)rank++
   const n=++rank
   m={uid:u.uid,id:u.member,rank:n,idInRoom:'r'+n,owner:null}
-  m.actor=world.add(m.idInRoom,n,u)
+  m.actor=world.add(m.idInRoom,n,npcs?.loaded?{...u,anchor:false}:u)
   members.set(m.id,m)
  }else if(m.actor.appearanceId!==u.model){
   const a=m.actor
   if(a===world.captain||u.anchor){
-   const replacement=world.add(m.idInRoom,m.rank,u)
+   const replacement=world.add(m.idInRoom,m.rank,npcs?.loaded?{...u,anchor:false}:u)
    world.stop(a)
    if(a===world.captain){a.displayName=captain.name;a.car=null;a.characterId='npc_001';a.instanceId=world.idleInstance;settings.bind({actor:a})}
    else world.remove(a)
@@ -253,6 +262,12 @@ async function check(p,token,force=false){
   if(p.closed||p.pending||draining)return
   if(before&&(u.uid!==before.uid||u.member!==before.id))return deny(p,'changed')
   if(!ready)return deny(p,'network',false)
+  // Chờ ảnh chụp đầu tiên để tách ghế Owner khỏi cá thể có sẵn trên bến.
+  if(!npcs?.loaded&&npcs){
+   npcs.initial??=npcs.refresh(token).finally(()=>{npcs.initial=null})
+   await npcs.initial
+   if(p.closed||p.pending||draining||!ready)return
+  }
   attach(p,u,started,revision)
   p.token=token
   if(!before||p.m.actor.configVersion!==settings.version||p.m.actor.configModel!==u.model){
@@ -296,6 +311,7 @@ async function reload(){
      world=new World(map,epoch)
      world.captain.instanceId=world.idleInstance=randomUUID()
      settings=new LiveSettings(data.island,world,members,data.settings,settingsChanged)
+     npcs=new NpcRoom(world,settings,actions,data,controllers,()=>{dirty=true})
      void settings.refresh()
      startWatching()
     }
@@ -321,7 +337,7 @@ function refreshMembers(){
 }
 function startWatching(){
  if(draining||watchStop)return
- watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged)
+ watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs)
 }
 async function switchCharacter(p,b,now){
  const m=p.m,a=m.actor,seat=p.control
@@ -473,10 +489,11 @@ const server=http.createServer((req,res)=>{
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
   res.end(body && JSON.stringify(body))
  }
+ if(req.url==='/npc-control'&&hosts.has(req.headers.host)&&!draining&&ready)return void handleNpc(req,res,npcs,end,allowRead)
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4J'})
+  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'){
@@ -537,6 +554,7 @@ const heartbeat=setInterval(()=>{
   else if(p.m&&p.verified&&p.due<=now&&!p.checking)check(p,p.token)
  }
  if(peers.size)presence()
+ if(peers.size&&npcs&&now-(npcs.lastPoll??0)>25000){npcs.lastPoll=now;refreshNpcs()}
  if(settings&&now-(settings.lastPoll??0)>45000){
   if(settings.lastPoll)void settings.refresh()
   settings.lastPoll=now
@@ -546,11 +564,12 @@ const heartbeat=setInterval(()=>{
 const simulation=setInterval(()=>{
  const t=performance.now(),now=Date.now()
  debt+=Math.min(t-tickAt,500)*HZ/1000;tickAt=t
- if(!ready||!members.size&&!dirty){debt=0;return}
+ if(!ready||!members.size&&!dirty&&!world.people.some(a=>a.npc&&a.trip)){debt=0;return}
  for(const m of members.values())if(!m.owner&&m.until<=now){
   const s=[...peers].find(p=>p.m===m&&p.verified&&p.synced)
   if(s)take(s);else dropActor(m)
  }
+ npcs?.tick(now)
  actions.step(now)
  meetings.step(now)
  if(dirty)publish()
@@ -577,7 +596,7 @@ async function shutdown(){
  if(draining)return
  draining=true;ready=false
  clearInterval(simulation);clearInterval(heartbeat)
- clearTimeout(settingsTimer);clearTimeout(catalogTimer)
+ clearTimeout(settingsTimer);clearTimeout(catalogTimer);clearTimeout(npcTimer)
  if(settings)settings.stopped=true
  clearTimeout(watchTimer)
  const force=setTimeout(()=>{for(const p of peers)p.ws.terminate();process.exit(0)},7000)

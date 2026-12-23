@@ -1,5 +1,9 @@
 # Nhật ký thay đổi
 
+## [ICC-NPC · 23/12/2026](docs/ICC-NPC.md)
+
+Đồng bộ NPC theo đảo với CAR và ICC, tách ghế tài khoản khỏi NPC khi có sổ đăng ký. Bổ sung lệnh Owner, kịch bản và đề xuất AI có giới hạn qua World và ActionRoom hiện tại.
+
 ## [CF-04J · Kiến trúc nhân vật hợp nhất](docs/CF-04J.md)
 
 Tách ID mẫu, ID cá thể và phiên điều khiển. Áp dụng cấu hình theo cá thể, kiểm tra quyền Human và giữ giao thức cũ.
