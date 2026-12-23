@@ -144,7 +144,7 @@ export class CharacterEntity{
  update(seconds){this.controller.update(this,seconds)}
  idle(dt){
   if(this.state!=='Idle'){this.state='Idle';this.phase=0}
-  this.phase=(this.phase+dt*this.atlas.fps)%this.atlas.clips.Idle
+  this.phase=(this.phase+dt*(this.animationFps?.idle??this.atlas.fps))%this.atlas.clips.Idle
  }
  syncGait(){
   const clip=this.movementClip

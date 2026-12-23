@@ -20,6 +20,12 @@ globalThis.fetch = async (uri, options) => {
   const url = new URL(uri)
   if (url.origin !== 'https://fixture.supabase.co') throw Error('Unexpected host')
   const route = options.method + ' ' + url.pathname
+  if (route === 'POST /rest/v1/rpc/icc_runtime') return reply({
+    island:'isle',version:7,hasMembers:false,rules:[
+      {target:'npc:NPC_001',activity:'run',movement:1.5,playback:2},
+      {target:'npc:NPC_001',activity:'idle',playback:1.25}
+    ]
+  })
   if (route === 'GET /rest/v1/islands') {
     return reply([{id:'isle', map_key:'wilderness', map_version:13, world_config:{
       unit:'m', wild_seed:globalThis.wildSeed, rotation_step:22.5,

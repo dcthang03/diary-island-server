@@ -3,7 +3,7 @@ import {runtime} from './runtime.mjs'
 import {prepare} from '../Shared/world.mjs'
 export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
-const allowed=new Set(['POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','GET /rest/v1/diary_character_preferences','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/npc4d_get_character'])
+const allowed=new Set(['POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','GET /rest/v1/diary_character_preferences','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/npc4d_get_character'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
 function client(jwt){
  return createClient(cloud.url,cloud.publishableKey,{
@@ -25,7 +25,7 @@ async function read(query,code){
  }
  return data
 }
-let island
+export let island
 async function islandInfo(api){
  const row=await read(api.from('islands').select('id,map_key,map_version,world_config').eq('slug','diary-island').eq('status','active').eq('visibility','public').maybeSingle(),'island')
  const c=row?.world_config
@@ -53,10 +53,15 @@ export async function load(){
  island=info.id
  return prepare(list,info.map_version)
 }
-export function watch(onMember,onHouse){
+export function settings(jwt){
+ return read((jwt?client(jwt):db).rpc('icc_runtime'),'settings')
+}
+export function watch(onMember,onHouse,onSettings){
  const hint=fn=>({payload})=>{if(payload?.island_id===island)fn()}
  const channel=db.channel('houses:'+island,{config:{private:false}})
- channel.on('broadcast',{event:'membership_changed'},hint(onMember)).on('broadcast',{event:'house_changed'},hint(onHouse)).subscribe()
+ channel.on('broadcast',{event:'membership_changed'},hint(onMember)).on('broadcast',{event:'house_changed'},hint(onHouse))
+  .on('broadcast',{event:'character_settings_changed'},hint(onSettings))
+  .subscribe(status=>{if(status==='SUBSCRIBED')onSettings()})
  return ()=>db.removeChannel(channel)
 }
 export async function verify(token){

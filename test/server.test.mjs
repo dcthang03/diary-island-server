@@ -99,7 +99,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4E3A'})
+    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4G+4H'})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -136,6 +136,9 @@ test('two clients sync a route, reject duplicate commands and transfer control',
   const actor = c => c.frame.people.find(row => row[0] === id)
   assert.notEqual(id,b.frame.own)
   const start = actor(a)[4]
+  a.command('point',{goal:[start+15,actor(a)[5]],movementSpeed:99})
+  assert.equal((await a.next('reject')).reason,'format')
+  a.events.splice(a.events.findIndex(e=>e.type==='reject'),1)
   const point = a.command('point',{goal:[start+15,actor(a)[5]]})
   await until(() => actor(b)[12] === 'preview')
   assert.deepEqual(a.frame.routes[id],b.frame.routes[id])
@@ -172,6 +175,14 @@ test('the owner controls the existing Captain', async t => {
   const owner = await join(t,'captain')
   assert.equal(owner.frame.own,'NPC_001')
   assert.equal(owner.frame.people.filter(row => row[2] === 'NPC_001').length,1)
+  await until(()=>owner.frame.configVersion===7)
+  const captain=owner.frame.people.find(row=>row[2]==='NPC_001')
+  assert.deepEqual(captain.slice(16),[15,1.5,6])
+  const status=async()=>fetch(base+'/character-config',{headers:{origin:'https://control.rivebase.com'}}).then(r=>r.json())
+  assert.equal((await status()).synced,false)
+  owner.send({op:'configAck',version:7,epoch:owner.frame.epoch})
+  await until(async()=>(await status()).synced)
+  assert.equal((await fetch(base+'/character-config',{headers:{origin:'https://other.example'}})).status,403)
   owner.send({op:'logout'})
   await once(owner.ws,'close')
 })

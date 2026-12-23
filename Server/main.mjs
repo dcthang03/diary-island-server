@@ -4,6 +4,12 @@ import {WebSocketServer} from 'ws'
 import {World,build,model,HZ,captain} from '../Shared/world.mjs'
 import {Meetings,characterKey,socialFields} from './meetings.mjs'
 import * as data from './read.mjs'
+import {LiveSettings} from './settings.mjs'
+let settings,settingsTimer
+function refreshSettings(){
+ clearTimeout(settingsTimer)
+ settingsTimer=setTimeout(()=>settings?.refresh(),250)
+}
 const {port,bind,hosts,origins}=data.config
 let draining=false
 const epoch=randomUUID(),grace=10000
@@ -71,13 +77,16 @@ function publish(single=null,full=false){
   const t=a.trip
   const status=!t?'idle':t.pending?'preview':t.bay?'yield':t.run?'run':'walk'
   const k=[a.command,a.rev,t?.path.length||0].join('.')
-  const row=[a.id,a.rank,a.appearanceId,a.displayName,...a.position.map(round),a.direction,a.state,round(a.phase),a.wait,a.command,a.rev,status,!!t?.run,a.lastEvent?.kind||'',k]
+  const row=[a.id,a.rank,a.appearanceId,a.displayName,...a.position.map(round),a.direction,a.state,round(a.phase),a.wait,a.command,a.rev,status,!!t?.run,a.lastEvent?.kind||'',k,
+   a.animationFps?.[a.state.toLowerCase()]??null,a.motion.walkSpeed,a.motion.runSpeed]
   return {a,k,row}
  })
+ const configVersion=w.people.every(a=>a.configVersion===settings.version)?settings.version:null
  for(const p of single?[single]:peers){
   if(!p.verified||!p.synced||!p.m||p.deadline<=Date.now())continue
   const own=p.m.actor.id,active=p.m.owner===p
   const f={type:'frame',epoch,map:w.map.version,no:++p.no,tick:w.tick,full,own,active,seat:p.control,online:users,people:[],routes:{},tracks:{},time:Date.now()}
+  f.configVersion=configVersion
   if(full)p.paths.clear()
   for(const {a,k,row} of rows){
    f.people.push(row)
@@ -88,6 +97,7 @@ function publish(single=null,full=false){
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
   if(p.social&&active)f.contacts=contacts
   if(full){f.social=true;f.pointNow=true;f.serverVersion="NPC-4G+4H";announce()}
+  p.sentConfig=configVersion
   send(p,f)
  }
  if(!single){for(const a of w.people)a.trace=[];dirty=false}
@@ -97,6 +107,7 @@ function dropActor(m){
  if(m.actor===world.captain){
   world.stop(m.actor);m.actor.displayName=captain.name
  }else world.remove(m.actor)
+ settings?.personal.delete(m.id)
  members.delete(m.id)
  dirty=true
 }
@@ -181,6 +192,10 @@ async function check(p,token,force=false){
   if(!ready)return deny(p,'network',false)
   attach(p,u)
   p.token=token
+  if(!before||p.m.actor.configVersion!==settings.version||p.m.actor.configModel!==u.model){
+   settings.bind(p.m)
+   p.m.actor.configModel=u.model
+  }
   if(p.map===world.map.version){
    p.synced=true;publish(p,true)
   }else requestMap(p)
@@ -213,7 +228,12 @@ async function reload(){
     for(const m of members.values())meetings.leave(m,'Bản đồ vừa thay đổi.')
     for(const p of peers)if(p.verified){p.synced=false;send(p,{type:'loading'})}
     const map=build(raw)
-    if(!world)world=new World(map,epoch)
+    if(!world){
+     world=new World(map,epoch)
+     settings=new LiveSettings(data.island,world,members,data.settings,()=>{dirty=true})
+     void settings.refresh()
+     startWatching()
+    }
     else world.changeMap(map)
     tickAt=performance.now();debt=0
     console.log('Map ready')
@@ -236,7 +256,7 @@ function refreshMembers(){
 }
 function startWatching(){
  if(draining||watchStop)return
- watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)})
+ watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings)
 }
 function receive(p,b){
  if(p.closed)return
@@ -266,6 +286,10 @@ function receive(p,b){
   return
  }
  if(!p.synced)return
+ if(b.op==='configAck'){
+  if(b.epoch===epoch&&b.version===p.sentConfig&&b.version===settings.version&&Number.isSafeInteger(b.version))p.configAck=b.version
+  return
+ }
  if(b.op==='sync'){freshProbe(p);publish(p,true);return}
  const m=p.m,a=m.actor
  const social=typeof b.op==='string'&&Object.hasOwn(socialFields,b.op)
@@ -339,6 +363,19 @@ const server=http.createServer((req,res)=>{
   return end(ok?200:503,{ready:ok,version:'NPC-4G+4H'})
  }
  if(!hosts.has(req.headers.host))return end(403)
+ if(req.url==='/character-config'){
+  const origin=req.headers.origin
+  if(origin){
+   if(origin!=='https://control.rivebase.com'&&!(bind==='127.0.0.1'&&origins.has(origin)))return end(403)
+   res.setHeader('Access-Control-Allow-Origin',origin)
+   res.setHeader('Vary','Origin')
+  }
+  if(!ready||draining)return end(503)
+  const version=settings.version,now=Date.now()
+  const synced=version!==null&&world.people.every(a=>a.configVersion===version)&&
+    [...peers].every(p=>!connected(p,now)||(p.sentConfig===version&&p.configAck===version))
+  return end(200,{ready:true,island:data.island,version,synced})
+ }
  if(req.url!=='/island'&&req.url!=='/presence')return end(404)
  const origin=req.headers.origin
  if(origin!==undefined){
@@ -384,10 +421,9 @@ const heartbeat=setInterval(()=>{
   else if(p.m&&p.verified&&p.due<=now&&!p.checking)check(p,p.token)
  }
  if(peers.size)presence()
- if(!peers.size&&watchStop){
-  clearTimeout(watchTimer)
-  Promise.resolve(watchStop()).catch(()=>{})
-  watchStop=null
+ if(settings&&now-(settings.lastPoll??0)>45000){
+  if(settings.lastPoll)void settings.refresh()
+  settings.lastPoll=now
  }
  if((!ready||[...peers].some(p=>p.verified))&&now-mapTime>=(ready?45000:15000))reload()
 },2000)
@@ -413,6 +449,7 @@ const simulation=setInterval(()=>{
    if(world.events.at(-1)!==before||world.tick%3===0)publish()
   }else{
    world.tick++
+   for(const a of world.people)if(a.animationFps?.idle)a.idle(1/HZ)
    if(moving)publish()
   }
   moving=live
@@ -423,6 +460,8 @@ async function shutdown(){
  if(draining)return
  draining=true;ready=false
  clearInterval(simulation);clearInterval(heartbeat)
+ clearTimeout(settingsTimer)
+ if(settings)settings.stopped=true
  clearTimeout(watchTimer)
  const force=setTimeout(()=>{for(const p of peers)p.ws.terminate();process.exit(0)},7000)
  const httpClosed=new Promise(done=>server.close(done))

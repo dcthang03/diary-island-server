@@ -340,7 +340,9 @@ export class Traffic{
   a.direction=bearing(u,16,a.direction)
   const clip=t.run?'Run':'Walk'
   if(a.state!==clip){a.state=clip;a.phase=0}
-  a.phase=(a.phase+length*a.atlas.clips[clip]/a.cycleMetres(clip))%a.atlas.clips[clip]
+  const fps=a.animationFps?.[t.run?'run':'walk']
+  const frames=fps===undefined?length*a.atlas.clips[clip]/a.cycleMetres(clip):dt*fps
+  a.phase=(a.phase+frames)%a.atlas.clips[clip]
   a.position=plus(a.position,u)
   if(dist(a.position,t.path[0])<1e-6)t.path.shift()
   if(!t.path.length){this.stats.arrived++;this.stop(a,'arrive')}
