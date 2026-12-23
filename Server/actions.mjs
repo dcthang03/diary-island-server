@@ -31,7 +31,7 @@ export function actionCatalog(car){
   if(!key(animationKey)||!key(actionKey)||[source,category,animationKey,actionKey].some(s=>blocked.test(s)||reserved.test(s))||
      info.action===false||info.active===false||info.enabled===false||info.internal||info.system||info.transition||
      meta.enabled===false||meta.active===false||meta.internal||meta.system||meta.transition||
-     (!individual.has(source)&&info.action?.enabled!==true&&info.active!==true))continue
+     (animationKey!=='talk'&&!individual.has(source)&&info.action?.enabled!==true&&info.active!==true))continue
   if(rows.has(actionKey))duplicates.add(actionKey)
   const order=meta.sortOrder??clip.sortOrder
   rows.set(actionKey,{actionKey,animationKey,assetVersion:clip.assetVersion,checksum:clip.checksum,
@@ -86,7 +86,7 @@ export class ActionRoom{
   if(f.full)f.actionProtocol=1
   if(f.full||p.sentCatalog!==token){
    p.sentCatalog=f.actionCatalog=token
-   f.actionOptions=token?[...m.actionRows.values()]:[]
+   f.actionOptions=token?[...m.actionRows.values()].filter(r=>r.animationKey!=='talk'&&r.actionKey!=='talk'):[]
    f.actionKeys=f.actionOptions.map(x=>x.actionKey)
   }
   // Khi trường actions có mặt, thay toàn bộ tập đang phát. Bản rỗng xóa trạng thái cũ.
@@ -132,7 +132,7 @@ export class ActionRoom{
   if(s&&!s.interruptible)return 'locked'
   if(!key(b.actionKey)||!m.actionToken||b.catalog!==m.actionToken)return 'stale'
   const row=m.actionRows.get(b.actionKey)
-  if(!row||a.car?.characterId!==a.characterId)return 'unavailable'
+  if(!row||row.animationKey==='talk'||row.actionKey==='talk'||a.car?.characterId!==a.characterId)return 'unavailable'
   return this.start(m,row,now)
  }
  // Tái sử dụng đồng hồ và đồng bộ của NPC-4J, chỉ sau khi đã xác minh nguồn lệnh.

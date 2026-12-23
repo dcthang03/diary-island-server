@@ -1,0 +1,186 @@
+import {randomUUID} from 'node:crypto'
+import {nearby,face} from './rendezvous.mjs'
+
+const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
+const fields={start:['target','language'],end:['session'],say:['session','request','text','retry'],cancel:['session','request']}
+const accepted='CONVERSATION_ACTIVE'
+const errors={busy:'NPC đang bận.',quota:'Đã hết hạn mức hội thoại.',duplicate:'Tin nhắn này đã được xử lý.',
+ unavailable:'NPC chưa được cấu hình hoặc phiên không còn hợp lệ.',provider:'Chưa nhận đủ câu trả lời. Bạn có thể thử lại.'}
+export class Talks{
+ tickets=new Map()
+ sessions=new Map()
+ constructor(deps){Object.assign(this,deps)}
+ private(s,event,extra={}){
+  const {p,m}=s
+  if(p.m===m&&m.owner===p&&p.control===s.seat&&this.connected(p,Date.now()))
+   this.send(p,{type:'npcTalk',event,session:s.id,seat:s.seat,target:s.n.actor.id,...extra})
+ }
+ state(s,phase,extra={}){
+  s.phase=phase
+  this.private(s,'state',{phase,...extra})
+  this.mark()
+ }
+ near(s){
+  const a=s.m.actor.position,b=s.n.actor.position
+  return dist(a,b)<=s.settings.distance&&this.world().grid.clear(a,b)
+ }
+ valid(s){
+  const {p,m,n}=s
+  return this.sessions.get(m)===s&&this.connected(p,Date.now())&&p.m===m&&m.owner===p&&p.control===s.seat&&
+   p.outdoors&&this.human(m)&&!m.meeting&&m.instanceId===s.instance&&this.room().rows.get(s.npc)===n&&
+   n.record.version===s.version&&!!n.record.talk&&!n.record.takeover&&m.role==='owner'&&
+   p.map===this.world().map.version
+ }
+ // Vé chỉ luân chuyển giữa hai backend. Mỗi yêu cầu phải quay về đúng mô phỏng còn hiệu lực.
+ async claim(req,end){
+  if(req.method!=='POST'||req.headers.origin||!req.headers['content-type']?.startsWith('application/json'))return end(403)
+  try{
+   let raw=''
+   for await(const part of req){raw+=part;if(raw.length>240)return end(413)}
+   const {ticket,user}=JSON.parse(raw),entry=this.tickets.get(ticket)
+   if(!entry||entry.s.m.uid!==user||Date.now()>entry.until)return end(403)
+   this.tickets.delete(ticket)
+   const {s,task}=entry
+   if(task.op!=='close'&&(!this.valid(s)||!this.near(s)||task.op==='say'&&s.inflight?.request!==task.request))return end(403)
+   return end(200,task)
+  }catch{return end(403)}
+ }
+ async edge(s,op,extra={},abort){
+  const ticket=randomUUID()
+  const task={op,session:s.id,npc:s.npc,version:s.version,instance:s.instance,language:s.language,...extra}
+  this.tickets.set(ticket,{s,task,until:Date.now()+16000})
+  try{
+   const timeout=AbortSignal.timeout(op==='say'?55000:19000)
+   const response=await fetch(this.project.url+'/functions/v1/npc-ai',{method:'POST',redirect:'error',
+    headers:{apikey:this.project.publishableKey,Authorization:'Bearer '+(s.p.token||s.token),'Content-Type':'application/json'},
+    body:JSON.stringify({ticket}),signal:abort?AbortSignal.any([timeout,abort.signal]):timeout})
+   if(!response.ok){
+    const e=await response.json().catch(()=>({}))
+    throw Error(Object.hasOwn(errors,e.error)?e.error:'unavailable')
+   }
+   if(op!=='say')return await response.json()
+   const turn=s.inflight
+   let pending=''
+   for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
+    pending+=chunk
+    const rows=pending.split('\n');pending=rows.pop()
+    for(const line of rows){
+     if(!this.valid(s)||!this.near(s)||abort.signal.aborted)throw Error('cancelled')
+     const event=JSON.parse(line)
+     if(event.done)return
+     if(typeof event.delta!=='string')throw Error('provider')
+     if(!turn.started){turn.started=true;this.actions.clear(s.m);this.animate(s.n)}
+     this.private(s,'delta',{request:extra.request,delta:event.delta})
+    }
+   }
+   throw Error('provider')
+  }finally{this.tickets.delete(ticket)}
+ }
+ animate(m){
+  const row=[...m.actionRows.values()].find(r=>r.animationKey==='talk')
+  if(row&&!m.action)this.actions.start(m,row,Date.now())
+ }
+ async accept(s){
+  const {m,n}=s,w=this.world()
+  this.state(s,'CONVERSATION_REQUEST')
+  this.actions.clear(n);this.actions.clear(m)
+  face(w,m.actor,n.actor);face(w,n.actor,m.actor)
+  s.opening=this.edge(s,'open')
+  try{
+   const result=await s.opening
+   if(!this.valid(s)||!this.near(s))return this.end(m)
+   if(typeof result.greeting!=='string')throw Error('unavailable')
+   this.state(s,'CONVERSATION_ACCEPTED')
+   this.animate(n)
+   s.last=Date.now()
+   this.state(s,accepted,{greeting:result.greeting})
+  }catch(e){this.end(m,errors[e.message]||errors.unavailable)}
+ }
+ async say(s,b){
+  const turn={request:b.request,abort:new AbortController()}
+  s.inflight=turn;s.last=Date.now()
+  this.actions.clear(s.n);this.animate(s.m)
+  this.private(s,'thinking',{request:b.request})
+  try{
+   await this.edge(s,'say',{request:b.request,text:b.text,retry:b.retry},turn.abort)
+   this.private(s,'done',{request:b.request})
+  }catch(e){
+   const cancelled=turn.abort.signal.aborted
+   const retryable=!cancelled&&!b.retry&&!['duplicate','quota','unavailable'].includes(e.message)
+   if(retryable)s.retry={id:b.request,text:b.text}
+   this.private(s,'failure',{request:b.request,retryable,message:cancelled?'Đã hủy phản hồi.':errors[e.message]||errors.provider})
+  }finally{
+   if(this.sessions.get(s.m)===s){
+    this.actions.clear(s.m)
+    if(s.n.action&&s.n.users===1)this.actions.clear(s.n)
+   }
+   s.inflight=null;s.last=Date.now()
+  }
+ }
+ command(p,b){
+  const m=p.m,s=this.sessions.get(m),now=Date.now()
+  const fail=message=>this.send(p,{type:'npcTalk',event:'problem',seat:p.control,message})
+  if(typeof b.task!=='string'||!this.connected(p,now)||m.owner!==p||!this.human(m)||!p.outdoors||m.role!=='owner'||!Object.hasOwn(fields,b.task)||
+    Object.keys(b).some(k=>!['op','map','epoch','seat','id','seq','task',...fields[b.task]].includes(k)))return fail('Không có quyền hội thoại.')
+  if(b.task==='start'){
+   if(s||m.meeting||m.action||now-(m.lastTalk||0)<1200)return fail('Hãy kết thúc tương tác hiện tại.')
+   m.lastTalk=now
+   const n=[...this.room().rows.values()].find(x=>x.actor.id===b.target)
+   if(!n?.record.talk||n.record.takeover)return fail(errors.unavailable)
+   if(n.users>=n.record.talk.max||n.action&&!n.users)return fail(errors.busy)
+   const chat={id:randomUUID(),m,n,p,instance:m.instanceId,version:n.record.version,seat:p.control,token:p.token,
+    npc:n.record.id,settings:n.record.talk,last:now,seen:new Set(),
+    language:typeof b.language==='string'&&/^[a-zA-Z-]{2,24}$/.test(b.language)?b.language:'vi'}
+   const w=this.world()
+   if(!this.near(chat)){
+    const goal=nearby(w,m.actor,n.actor,chat.settings.distance)
+    if(!goal||!w.request(m.actor,goal,{meeting:'run',accept:true}))return fail('Không có đường đến gần NPC.')
+   }else w.stop(m.actor)
+   n.users=(n.users||0)+1
+   w.stop(n.actor)
+   m.chat=chat
+   this.sessions.set(m,chat)
+   this.state(chat,'APPROACHING')
+   return
+  }
+  if(!s||s.id!==b.session||!this.valid(s))return fail('Phiên đã kết thúc.')
+  if(b.task==='end')return this.end(m)
+  if(s.phase!==accepted||!this.near(s))return this.end(m,'Ngoài phạm vi trò chuyện.')
+  if(b.task==='cancel'){
+   if(s.inflight&&s.inflight.request===b.request)s.inflight.abort.abort()
+   return
+  }
+  if(s.inflight||typeof b.request!=='string'||!uuid.test(b.request)||typeof b.text!=='string'||!b.text.trim()||b.text.length>1200||
+     ![0,1].includes(b.retry)||(b.retry===1?(s.retry?.id!==b.request||s.retry?.text!==b.text):s.seen.has(b.request)))
+   return fail('Tin nhắn trùng hoặc không hợp lệ.')
+  if(s.seen.size>=300)return this.end(m,'Hãy mở phiên mới.')
+  s.seen.add(b.request);s.retry=null
+  void this.say(s,b)
+ }
+ end(m,message=''){
+  const s=this.sessions.get(m)
+  if(!s)return
+  const {n}=s
+  if(s.phase==='APPROACHING')this.world().stop(m.actor)
+  this.state(s,'CONVERSATION_ENDING',{message})
+  this.sessions.delete(m);m.chat=null
+  s.inflight?.abort.abort()
+  n.users=Math.max(0,n.users-1)
+  if(!n.users)this.actions.clear(n)
+  this.actions.clear(m)
+  this.state(s,'IDLE')
+  if(s.opening)void s.opening.then(()=>this.edge(s,'close')).catch(()=>{})
+ }
+ step(now){
+  for(const [m,s] of this.sessions){
+   if(!this.valid(s)){this.end(m,'Phiên điều khiển đã thay đổi.');continue}
+   if(s.phase==='APPROACHING'){
+    if(now-s.last>90000){this.end(m,'Không thể tới gần NPC.');continue}
+    if(!m.actor.trip){
+     if(!this.near(s))this.end(m,'Chưa đến được vị trí hội thoại.')
+     else void this.accept(s)
+    }
+   }else if(!this.near(s)||!s.inflight&&now-s.last>s.settings.timeout*1000)this.end(m,'Hội thoại đã kết thúc.')
+  }
+ }
+}

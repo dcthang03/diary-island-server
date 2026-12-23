@@ -6,9 +6,10 @@ const horizontal=-Math.PI/4
 const usable=(w,a,p)=>w.nav.walkable(p)&&w.grid.clear(p,p)&&
  (dist(a.position,p)<.12||!!w.grid.plan(a.position,p,false))
 const others=(w,a,b)=>w.people.filter(c=>c!==a&&c!==b)
-export function nearby(w,a,b){
+export function nearby(w,a,b,limit=Infinity){
  const angle=Math.atan2(a.position[1]-b.position[1],a.position[0]-b.position[0])
  for(const r of [2.45,2.95,2]){
+  if(r>limit)continue
   for(const t of [0,1,-1,2,-2,3,-3,4]){
    const p=plus(b.position,axis(angle+t*Math.PI/4),r)
    if(w.free(p,a,.18)&&w.grid.clear(p,b.position)&&usable(w,a,p))return p

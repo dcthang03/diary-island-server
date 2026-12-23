@@ -3,7 +3,7 @@ import {runtime} from './runtime.mjs'
 import {prepare} from '../Shared/world.mjs'
 export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
-const allowed=new Set(['POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/car_owner_choice','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
+const allowed=new Set(['POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
 function client(jwt){
  return createClient(cloud.url,cloud.publishableKey,{
@@ -66,15 +66,6 @@ export function watch(onMember,onHouse,onSettings,onCatalog,onNpcs=()=>{}){
   .subscribe(status=>{if(status==='SUBSCRIBED'){onSettings();onNpcs()}})
  return ()=>db.removeChannel(channel)
 }
-export async function ownerChoice(token,member,id=null,version=null){
- const car=await read(client(token).rpc('car_owner_choice',{p_member:member,p_character:id,p_expected:version}),'car')
- if(!id&&!car)return null
- if(!car || (id && (car.characterId!==id||car.assetVersion!==version)) ||
-    car.status!=='published' || car.visibility!=='members' || car.metadata?.ownerSelectable===false ||
-    !['idle','walk','run'].every(key=>car.animations?.some(a=>a.enabled&&a.animationKey===key&&
-     a.characterId===car.characterId&&a.directions===16&&a.metadata?.format==='car-atlas-v1')))throw Error('car')
- return car
-}
 export async function verify(token){
  if(typeof token!=='string'||token.length>7000||!/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token))throw new Denied('expired')
  const api=client(token)
@@ -95,12 +86,11 @@ export async function verify(token){
  if(!/^[a-f0-9-]{36}$/.test(instanceId)||!['Human','AI','Script','None'].includes(controller)||
     !Number.isSafeInteger(revision)||!car||car.status!=='published'||car.visibility!=='members'||
     record.characterId!==car.characterId)throw new Denied('character')
- // Ô thuyền trưởng có sẵn chỉ là điểm xuất hiện và bộ mô phỏng tương thích giao thức cũ.
- const anchor=m.role==='owner'
- const model=anchor?'NPC_001':car.metadata?.appearanceId
- if(!anchor&&!['RES_M001','RES_F001'].includes(model))throw new Denied('character')
+ // Dùng cùng bộ mô phỏng cư dân. Danh tính và đồ họa theo hồ sơ đã xác thực.
+ const base=car.metadata?.appearanceId
+ const model=['RES_M001','RES_F001'].includes(base)?base:'RES_M001'
  if(typeof r.display_name!=='string'||!r.display_name.trim()||r.display_name.includes('@')||[m.id,uid].includes(r.display_name))throw new Denied('name')
- return {uid,member:m.id,role:m.role,name:r.display_name,model,anchor,expiry,car,cid:car.characterId,instanceId,controller,revision}
+ return {uid,member:m.id,role:m.role,name:r.display_name,model,anchor:false,expiry,car,cid:car.characterId,instanceId,controller,revision}
 }
 export async function wall(jwt,site){
  const data=await read(client(jwt).rpc('community_read',{p_island:island,p_view:'wall',p_target:site.remote.id,p_before:null,p_cursor:null}))
@@ -111,11 +101,3 @@ export const npcWorld=jwt=>read(client(jwt).rpc('npc_runtime'),'npc')
 export const guardNpc=(jwt,b)=>read(client(jwt).rpc('npc_command_guard',{
  p_npc:b.id,p_version:b.version,p_action:b.action.type
 }),'npc')
-export async function suggestNpc(token,npc,context){
- const response=await fetch(cloud.url+'/functions/v1/npc-ai',{
-  method:'POST',headers:{Authorization:'Bearer '+token,apikey:cloud.publishableKey,'Content-Type':'application/json'},
-  body:JSON.stringify({npc,context}),redirect:'error',signal:AbortSignal.timeout(35000)
- })
- if(!response.ok)throw Error('npc')
- return response.json()
-}

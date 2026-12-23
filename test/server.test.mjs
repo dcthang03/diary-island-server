@@ -99,7 +99,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J'})
+    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J',npcRegistry:1,npcTalk:1})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -325,14 +325,16 @@ test('NPC-4I · đồng ý gặp và trò chuyện khóa hướng, kết thúc c
  for(const c of [a,b]){c.send({op:'logout'});await once(c.ws,'close')}
 })
 
-test('the owner controls the existing Captain', async t => {
+test('ICC-NPC-04I · quyền quản trị độc lập với cá thể Arthur', async t => {
   const owner = await join(t,'captain')
-  assert.equal(owner.frame.own,'NPC_001')
+  assert.notEqual(owner.frame.own,'NPC_001')
   assert.equal(owner.frame.people.filter(row => row[2] === 'NPC_001').length,1)
   await until(()=>owner.frame.configVersion===7)
   const captain=owner.frame.people.find(row=>row[2]==='NPC_001')
-  assert.deepEqual(captain.slice(16,19),[15,1.5,6])
-  assert.equal(captain[19],'npc_001')
+  const me=owner.frame.people.find(row=>row[0]===owner.frame.own)
+  assert.equal(me[3],'Guest captain')
+  assert.equal(me[19],'npc_001')
+  assert.notEqual(owner.frame.instances[me[0]].instanceId,owner.frame.instances[captain[0]].instanceId)
   const status=async()=>fetch(base+'/character-config',{headers:{origin:'https://control.rivebase.com'}}).then(r=>r.json())
   assert.equal((await status()).synced,false)
   owner.send({op:'configAck',version:7,epoch:owner.frame.epoch})
@@ -342,42 +344,40 @@ test('the owner controls the existing Captain', async t => {
   await once(owner.ws,'close')
 })
 
-test('CF-04I · đổi nhân vật tại chỗ, chỉ Owner, cùng ghế và số người',async t=>{
-  const a=await join(t,'captain',desktop), b=await join(t,'A',desktop)
-  const choice={characterId:'worker',assetVersion:3}
-  b.command('carSwitch',choice)
-  assert.equal((await b.next('carResult')).ok,false)
-  await until(()=>a.frame.online===2)
-  const {seat,own,people}=a.frame, body=f=>f.people.find(x=>x[0]===own)
-  assert.equal(a.frame.carSwitch??a.events.find(f=>f.full).carSwitch,true)
-  const instance=a.frame.instances[own].instanceId
-  const pose=body(a.frame).slice(4,7)
-  a.command('actionStart',option(a,'dance'))
-  await until(()=>lastActions(b)[own])
-  a.command('carSwitch',choice)
-  assert.equal((await a.next('carResult')).ok,true)
-  await until(()=>body(b.frame)?.[19]==='worker')
-  assert.equal(lastActions(b)[own],undefined)
-  assert.deepEqual(a.events.findLast(e=>e.actionKeys).actionKeys,[])
-  for(const f of [a.frame,b.frame]){
-    const row=body(f)
-    assert.equal(f.online,2)
-    assert.equal(f.people.length,people.length)
-    assert.deepEqual(row.slice(4,7),pose)
-    assert.equal(f.instances[own].instanceId,instance)
-    assert.equal(f.instances[own].characterId,'worker')
-    assert.equal(row[3],'Công nhân')
-    assert.equal(row[7],'Idle')
-    assert.deepEqual(row.slice(17),[1.7,5.2,'worker',3,3.5])
-  }
-  assert.equal(a.frame.seat,seat)
-  assert.equal(a.frame.own,own)
-  a.send({op:'logout'})
-  await once(a.ws,'close')
-  const fresh=await join(t,'captain')
-  assert.equal(fresh.frame.instances[own].instanceId,instance)
-  assert.equal(body(fresh.frame)[19],'worker')
-  for(const c of [fresh,b])c.send({op:'logout'})
+test('ICC-NPC-04I · cùng tài khoản chỉ điều khiển một cá thể đã gán',async t=>{
+ const a=await join(t,'captain',desktop),b=await join(t,'A',desktop)
+ await until(()=>a.frame.online===2)
+ const {own,seat}=a.frame,instance=a.frame.instances[own]
+ assert.equal(a.events.find(f=>f.full).npcTalk,true)
+ assert.equal(b.events.find(f=>f.full).npcTalk,false)
+ for(const c of [a,b]){
+  c.command('carSwitch',{characterId:'worker',assetVersion:3})
+  assert.equal((await c.next('reject')).reason,'readonly')
+ }
+ for(const id of ['NPC_001',b.frame.own]){
+  const cmd=a.command('point',{id,goal:[0,0]})
+  const denied=await until(()=>a.events.find(f=>f.type==='reject'&&f.seq===cmd.seq))
+  assert.equal(denied.reason,'stale')
+ }
+ b.command('npcTalk',{task:'start',target:'NPC_001',language:'vi'})
+ assert.equal((await b.next('npcTalk')).event,'problem')
+ assert.equal(a.events.some(f=>f.type==='npcTalk'),false)
+ assert.equal(a.frame.seat,seat)
+ const mirror=await join(t,'captain',desktop)
+ assert.equal(mirror.frame.active,false)
+ assert.equal(mirror.frame.own,own)
+ assert.equal(mirror.frame.instances[own].instanceId,instance.instanceId)
+ assert.equal(mirror.frame.online,2)
+ mirror.command('take')
+ await a.next('watch')
+ await until(()=>mirror.frame.active)
+ assert.equal(mirror.frame.instances[own].characterId,instance.characterId)
+ for(const c of [a,mirror]){c.send({op:'logout'});await once(c.ws,'close')}
+ const fresh=await join(t,'captain',desktop)
+ const me=fresh.frame.instances[fresh.frame.own]
+ assert.equal(me.instanceId,instance.instanceId)
+ assert.equal(me.characterId,instance.characterId)
+ for(const c of [fresh,b]){c.send({op:'logout'});await once(c.ws,'close')}
 })
 
 test('CF-04J · cùng mẫu, cá thể và ghế riêng, từ chối điều khiển ngoài Human',async t=>{

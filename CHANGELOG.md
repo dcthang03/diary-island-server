@@ -1,5 +1,9 @@
 # Nhật ký thay đổi
 
+## [ICC-NPC-04A–I · 23/12/2026](docs/ICC-NPC.md)
+
+Cố định cá thể theo tài khoản và chặn đổi mẫu, điều khiển NPC hoặc cư dân khác qua WebSocket. Quản lý đường tiếp cận, khoảng cách, phiên Talk, hủy và tin nhắn riêng. Dừng gọi AI nền. Lệnh ICC giữ cổng xác thực riêng.
+
 ## [ICC-NPC · 23/12/2026](docs/ICC-NPC.md)
 
 Đồng bộ NPC theo đảo với CAR và ICC, tách ghế tài khoản khỏi NPC khi có sổ đăng ký. Bổ sung lệnh Owner, kịch bản và đề xuất AI có giới hạn qua World và ActionRoom hiện tại.

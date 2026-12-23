@@ -1,9 +1,15 @@
-# ICC-NPC · Máy chủ Diary Island
+# ICC-NPC-04 · Máy chủ Diary Island
 
-Máy chủ đọc npc_runtime bằng JWT thành viên, kiểm tra phiên bản đảo và CAR rồi đối chiếu cá thể trong phòng theo NPC ID. Tái sử dụng đối tượng Captain cho NPC cũ. Owner có ghế điều khiển theo tài khoản. Chỉ kết nối người chơi được tính online. Khi chưa có migration, giữ cơ chế cũ.
+## Quyền điều khiển
 
-POST /npc-control từ https://control.rivebase.com yêu cầu JWT Owner, phiên bản hồ sơ và chế độ MANUAL hoặc HYBRID đã tiếp quản. Lệnh đi qua npc_command_guard, World, lưới di chuyển và ActionRoom. WebSocket người chơi không cấp quyền thay đổi NPC.
+Supabase Auth, tư cách thành viên và car_my_instance quyết định tài khoản, cá thể Human, phiên bản quyền và mẫu CAR. Chỉ một kết nối được điều khiển cá thể này trong phòng. Kết nối lại dùng cùng instanceId. Lệnh take chỉ chuyển ghế giữa hai cửa sổ của cùng tài khoản. Máy chủ từ chối carSwitch, ID cá thể lạ và mọi lệnh điều khiển NPC qua ghế cư dân. NPC do NPC Registry khởi tạo và không tính vào số người trực tuyến.
 
-SCRIPTED chạy theo bước. AI_AUTONOMOUS và HYBRID chỉ gọi npc-ai khi có Owner trong phòng và đã bật đủ cấu hình. Không truyền khóa nhà cung cấp qua máy chủ phòng. Chỉ chọn waypoint và động tác được cho phép. Talk và Interact chưa khả dụng. Quyền mới hủy lệnh cũ. Không có tiến trình AI nền khi vắng người chơi.
+Cổng POST /npc-control yêu cầu nguồn ICC, JWT, npc_command_guard và phiên bản NPC hiện tại. MANUAL và quyền lệnh HYBRID chỉ có hiệu lực tại cổng quản trị. SCRIPTED dùng kịch bản. Khi thiếu kịch bản hoặc AI, NPC đứng yên đến khi có lệnh hợp lệ. Không gọi AI theo nhịp mô phỏng.
 
-Khung NPC-4J giữ nguyên mảng people, bổ sung thuộc tính trong instances và npcProfiles khi có thay đổi. Cấu hình riêng áp dụng sau các quy tắc ICC. Dùng [hướng dẫn ICC](https://github.com/dcthang03/island-control-center/blob/main/docs/ICC-NPC.md) cho migration, giới hạn và vận hành.
+## Talk và tính riêng tư
+
+WebSocket giữ giao thức NPC-4J, bổ sung npcTalk. Trình duyệt chỉ yêu cầu start, say, cancel hoặc end. Máy chủ xác minh ghế, loại điều khiển, quyền thử nghiệm, trạng thái, bản đồ, vị trí và đường đi. Trình tự là IDLE → APPROACHING → CONVERSATION_REQUEST → CONVERSATION_ACCEPTED → CONVERSATION_ACTIVE → CONVERSATION_ENDING → IDLE. Khi đổi ghế, mất kết nối, hết hạn hoặc rời tương tác, máy chủ giải phóng NPC.
+
+Máy chủ chuyển một vé ngẫu nhiên đến npc-ai kèm phiên cư dân. Sau xác thực, Edge đổi vé tại POST /npc-ticket trong 16 giây. Vé chỉ dùng một lần, gắn với tài khoản và phiên. Phòng xác nhận lại quyền và khoảng cách. Máy chủ gửi câu chào, nội dung trả lời, lỗi và trạng thái riêng cho ghế tham gia. Khung chung chỉ có thông tin mô phỏng, cờ sẵn sàng và bận. Bộ vé đặt trong bộ nhớ tiến trình phòng. Nếu mở rộng nhiều máy chủ, cần định tuyến callback về đúng phòng.
+
+Theo dõi /health với ready, npcRegistry, npcTalk. Xem [hướng dẫn ICC](https://github.com/dcthang03/island-control-center/blob/main/docs/ICC-NPC-04.md) để cấu hình khóa, hạn mức và chính sách lưu trữ.

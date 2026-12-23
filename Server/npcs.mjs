@@ -14,7 +14,6 @@ export class NpcRoom{
  carRevision=-1
  next=0
  number=1000000
- pending=new Set()
  constructor(world,settings,actions,api,peers,changed){
   Object.assign(this,{world,settings,actions,api,peers,changed})
  }
@@ -86,17 +85,17 @@ export class NpcRoom{
   for(const m of this.rows.values()){
    const n=m.record
    instances[m.actor.id]={instanceId:n.instanceId,characterId:n.asset,npcId:n.id,occupation:n.occupation,
-    controlMode:n.mode,version:n.version,controller:authority(n)==='MANUAL'?'Human':n.mode==='SCRIPTED'?'Script':'AI'}
+    talkReady:!!n.talk,talkBusy:(m.users||0)>=(n.talk?.max??1),controlMode:n.mode,version:n.version,controller:authority(n)==='MANUAL'?'Human':n.mode==='SCRIPTED'?'Script':'AI'}
   }
  }
  execute(m,b,source){
   const a=m.actor,n=m.record,w=this.world
-  if(authority(n)!==source||!b||typeof b!=='object'||Array.isArray(b))return false
-  if(source==='AI_AUTONOMOUS'&&(!n.auto||Object.keys(b).some(k=>!['type','location','direction','animationKey'].includes(k))))return false
+  if(m.users||authority(n)!==source||!b||typeof b!=='object'||Array.isArray(b))return false
+  if(!['SCRIPTED','MANUAL'].includes(source))return false
   let ok=false
   if(m.action?.interruptible===false&&!['Idle','Stop'].includes(b.type))return false
   if(steps.has(b.type)){
-   const dest=source==='AI_AUTONOMOUS'?n.script.find(t=>t.location&&t.location===b.location&&steps.has(t.type)):b
+   const dest=b
    if(!dest||!point([dest.x,dest.y])||!canDo(a,b.type==='Run'?'run':'walk'))return false
    if(!w.nav.walkable([dest.x,dest.y]))return false
    ok=w.request(a,[dest.x,dest.y],{accept:true})
@@ -107,7 +106,7 @@ export class NpcRoom{
    w.stop(a);a.direction=b.direction;ok=true
   }else if(b.type==='PlayAnimation'){
    const row=m.actionRows.get(b.animationKey)
-   if(!row||row.loop&&source==='AI_AUTONOMOUS')return false
+   if(!row)return false
    return !this.actions.start(m,row,Date.now())
   }
   if(ok){this.actions.clear(m);this.changed()}
@@ -121,38 +120,18 @@ export class NpcRoom{
   const m=this.rows.get(b.id)
   return !!m&&m.record.version===b.version&&this.execute(m,b.action,'MANUAL')
  }
- async suggest(m,owner){
-  const n=m.record,version=n.version,id=n.id,token=owner.token,revision=this.revision,car=this.carRevision
-  this.pending.add(id)
-  try{
-   const clips=[...m.actionRows.values()].filter(a=>!a.loop).map(a=>a.actionKey)
-   const locations=n.script.filter(step=>steps.has(step.type)&&step.location).map(step=>step.location)
-   const result=await this.api.suggestNpc(token,id,{clips,locations})
-   if(result.version!==version||owner.token!==token||!this.peers().some(p=>p.owner===owner))return
-   const data=await this.api.npcWorld(token)
-   this.apply(data)
-   if(data.owner===true&&revision===this.revision&&car===this.carRevision&&this.rows.get(id)===m&&m.record.version===version&&this.peers().some(p=>p.owner===owner))
-    this.execute(m,result.intent,'AI_AUTONOMOUS')
-  }catch{
-   // Hết hạn mức, mất quyền hoặc nhà cung cấp không sẵn sàng. Giữ trạng thái an toàn.
-  }finally{this.pending.delete(id)}
- }
  tick(now){
   if(now<this.next)return
   this.next=now+500
   const live=this.peers()
   if(!live.length||!this.loaded||now-this.lastGood>60000)return
-  const owner=live.find(p=>p.role==='owner')?.owner
   for(const m of this.rows.values()){
    const n=m.record
-   if(m.due>now||m.actor.trip)continue
+   if(m.users||m.due>now||m.actor.trip)continue
    if(authority(n)==='SCRIPTED'&&n.script.length){
     const step=n.script[m.index++%n.script.length]
     m.due=now+Math.max(1,Number(step.wait)||5)*1000
     this.execute(m,step,'SCRIPTED')
-   }else if(authority(n)==='AI_AUTONOMOUS'&&n.auto&&owner&&!m.action&&!this.pending.has(n.id)&&this.pending.size<3){
-    m.due=now+Math.max(5,Number(n.cooldown)||30)*1000
-    void this.suggest(m,owner)
    }
   }
  }
