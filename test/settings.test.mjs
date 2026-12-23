@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {LiveSettings,validateSettings,configure} from '../Server/settings.mjs'
+import {LiveSettings,validateSettings,configure,resolveAction} from '../Server/settings.mjs'
 import {banks,makeCaptain} from '../Shared/world.mjs'
 
 test('ICC • kiểm tra giới hạn, ưu tiên từng trường và khôi phục tốc độ gốc',()=>{
@@ -37,4 +37,28 @@ test('ICC • giữ bản hợp lệ khi mất mạng, bỏ qua bản cũ và n�
  await live.refresh()
  assert.equal(m.actor.motion.walkSpeed,1.575)
  assert.equal(live.version,7)
+})
+
+test('ICC-02A · dùng CAR, tách tốc độ và nhận khóa động tác mới',()=>{
+ const actor=makeCaptain(0,banks.get('NPC_001').atlas)
+ const defaults={defaultMovementSpeed:1.46,defaultAnimationPlaybackSpeed:1.2,duration:.8}
+ actor.car={characterId:'worker',characterType:'resident',animations:[
+   {...defaults,animationKey:'walk'},{...defaults,animationKey:'sit',defaultMovementSpeed:0}
+ ]}
+ const snapshot=rules=>validateSettings({version:2,island:'isle',hasMembers:false,rules},'isle')
+ const target='character:worker'
+ configure(actor,snapshot([]))
+ assert.equal(actor.motion.walkSpeed,1.46)
+ assert.equal(actor.animationFps.walk,actor.atlas.clips.Walk/.8*1.2)
+ const changes=snapshot([{target,activity:'walk',movementSpeed:2.7},{target,activity:'sit',movementSpeed:0,playback:.7},
+   {target:'character:other',activity:'walk',movementSpeed:1.1}])
+ configure(actor,changes)
+ assert.equal(actor.motion.walkSpeed,2.7)
+ assert.equal(actor.animationFps.walk,actor.atlas.clips.Walk/.8*1.2)
+ assert.equal(resolveAction(actor,changes,null,'sit').animationPlaybackSpeed,.7)
+ assert.throws(()=>snapshot([{target,activity:'walk',movementSpeed:0}]))
+ assert.throws(()=>snapshot([{target,activity:'walk',movementSpeed:2,movement:1}]))
+ actor.car.characterId='npc_001'
+ configure(actor,snapshot([{target:'npc:NPC_001',activity:'walk',movement:2}]))
+ assert.equal(actor.motion.walkSpeed,3)
 })

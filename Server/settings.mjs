@@ -9,56 +9,71 @@ const valid = (n, min, max) => Number.isFinite(n) && n >= min && n <= max &&
 // Dữ liệu đến từ RPC chỉ đọc, tuyệt đối không dùng giá trị trong gói điều khiển.
 export function validateSettings(data, island, member) {
   if (!data || data.island !== island || !Number.isSafeInteger(data.version) || data.version < 0 ||
-      typeof data.hasMembers !== 'boolean' || !Array.isArray(data.rules) || data.rules.length > 20 + 4*new Set(data.rules.filter(r=>r?.target?.startsWith('character:')).map(r=>r.target)).size) throw Error('settings')
+      typeof data.hasMembers !== 'boolean' || !Array.isArray(data.rules)) throw Error('settings')
   const rules = new Map()
   for (const row of data.rules) {
-    const {target, activity, movement, playback} = row
+    const {target,activity,movement,movementSpeed,playback}=row
+    const character=typeof target==='string'&&/^character:[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(target)
+    const absolute=movementSpeed!==undefined
     const key = target+'|'+activity
-    if ((!common.includes(target) && !(member && target === 'member:'+member) && !/^character:[A-Za-z0-9_-]{1,96}$/.test(target)) ||
-        !['',...activities].includes(activity) || rules.has(key) ||
+    if ((!common.includes(target) && !(member && target === 'member:'+member) && !character) ||
+        typeof activity!=='string' || (activity!==''&&!/^[a-z][a-z0-9_]{0,95}$/.test(activity)) || rules.has(key) ||
+        (absolute&&((!character&&target!=='npc:NPC_001')||!activity||movement!==undefined||
+          !Number.isFinite(movementSpeed)||movementSpeed<0||movementSpeed>30||
+          (movementSpeed===0&&['walk','run'].includes(activity)))) ||
         (movement !== undefined && (activity === 'idle' || !valid(movement,.1,5))) ||
         (playback !== undefined && !valid(playback,.25,3)) ||
         (row.characterScale!==undefined&&(!Number.isFinite(row.characterScale)||row.characterScale<=0||row.characterScale>10)) ||
-        (movement === undefined && playback === undefined && row.characterScale===undefined)) throw Error('rule')
+        (!absolute && movement === undefined && playback === undefined && row.characterScale===undefined)) throw Error('rule')
     rules.set(key,row)
   }
   return {rules, version:data.version, hasMembers:data.hasMembers}
 }
 
-export function configure(actor, snapshot, id) {
-  const npc = actor.appearanceId === 'NPC_001'
+// Các gói CAR có thể bổ sung động tác ngoài những trạng thái di chuyển của mô phỏng.
+export function resolveAction(actor,snapshot,id,activity){
+  const npc=actor.appearanceId==='NPC_001'
   const car=actor.car
-  const legacy=car?.metadata?.appearanceId==='NPC_001'
-  const custom=car&&!legacy
-  const targets = custom
-    ? ['global',car.characterType==='NPC'?'type:npc':'type:resident','character:'+car.characterId]
-    : npc ? ['global','type:npc','npc:NPC_001'] : ['global','type:resident','member:'+id]
-  const base = npc ? captainMotion : banks.get(actor.appearanceId).atlas.motion
-  const motion = {...base}, fps = {}
+  const legacy=car?.characterId==='npc_001'
+  const targets=car&&!legacy
+    ? ['global',car.characterType?.toLowerCase()==='npc'?'type:npc':'type:resident','character:'+car.characterId]
+    : npc?['global','type:npc','npc:NPC_001']:['global','type:resident','member:'+id]
+  const base=npc?captainMotion:banks.get(actor.appearanceId).atlas.motion
+  const clip=car?.animations.find(a=>a.animationKey===activity)
+  const standard=base[activity+'Speed']
+  const speed=clip?.defaultMovementSpeed
+  const moving=activity==='walk'||activity==='run'
+  const fallback=Number.isFinite(speed)&&speed>=0&&(!moving||speed>0)?speed:standard??0
+  let movementSpeed=fallback, playback=clip?.defaultAnimationPlaybackSpeed
   let scale=car?.metadata?.characterScale
   if(!Number.isFinite(scale)||scale<=0||scale>10)scale=base.visualScale
-  for (const activity of activities) {
-    const clip=custom&&car.animations.find(a=>a.animationKey===activity)
-    let movement = 1, playback
-    for (const task of ['',activity]) for (const target of targets) {
-      const row = snapshot.rules.get(target+'|'+task)
-      scale = row?.characterScale ?? scale
-      movement = row?.movement ?? movement
-      playback = row?.playback ?? playback
-    }
-    const speed=clip?.defaultMovementSpeed
-    if (activity !== 'idle') motion[activity+'Speed'] = (Number.isFinite(speed)&&speed>0&&speed<=30?speed:base[activity+'Speed']) * movement
-    // Không có ghi đè thì giữ nhịp theo sải chân của atlas cũ.
+  for(const task of ['',activity])for(const target of targets){
+    const row=snapshot.rules.get(target+'|'+task)
+    if(!row)continue
+    if(row.movementSpeed!=null)movementSpeed=row.movementSpeed
+    else if(row.movement!=null)movementSpeed=(legacy&&standard!=null?standard:fallback)*row.movement
+    playback=row.playback??playback
+    scale=row.characterScale??scale
+  }
+  return {movementSpeed,animationPlaybackSpeed:playback,scale,clip}
+}
+
+export function configure(actor,snapshot,id){
+  const base=actor.appearanceId==='NPC_001'?captainMotion:banks.get(actor.appearanceId).atlas.motion
+  const motion={...base},fps={}
+  for(const activity of activities){
+    const {movementSpeed,animationPlaybackSpeed,scale,clip}=resolveAction(actor,snapshot,id,activity)
+    if(activity!=='idle')motion[activity+'Speed']=movementSpeed
+    if(activity==='idle'&&scale)actor.setVisualScale?.(scale)
     if(clip&&Number.isFinite(clip.duration)&&clip.duration>0){
       const state=activity[0].toUpperCase()+activity.slice(1)
-      fps[activity]=actor.atlas.clips[state]/clip.duration*(playback??clip.defaultAnimationPlaybackSpeed??1)
-    }else if (playback !== undefined) fps[activity] = actor.atlas.fps * playback
+      fps[activity]=actor.atlas.clips[state]/clip.duration*(animationPlaybackSpeed??1)
+    }else if(animationPlaybackSpeed!==undefined)fps[activity]=actor.atlas.fps*animationPlaybackSpeed
   }
-  if(car)motion.characterId=car.characterId
-  if(scale)actor.setVisualScale?.(scale)
-  actor.motion = motion
-  actor.animationFps = fps
-  actor.configVersion = snapshot.version
+  if(actor.car)motion.characterId=actor.car.characterId
+  actor.motion=motion
+  actor.animationFps=fps
+  actor.configVersion=snapshot.version
 }
 
 export class LiveSettings {
