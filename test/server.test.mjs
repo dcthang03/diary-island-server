@@ -9,7 +9,7 @@ import WebSocket from 'ws'
 import signature from './fixtures/signature.json' with {type:'json'}
 
 const origin = 'https://island.example'
-const users = Object.fromEntries(['A','B','AI','Script','None','captain','pending','missing','outside'].map(k => [k,randomUUID()]))
+const users = Object.fromEntries(['A','B','C','D','E','AI','Script','None','captain','pending','missing','outside'].map(k => [k,randomUUID()]))
 let child, base, endpoint, exited
 let output = ''
 async function until(check, timeout = 5000) {
@@ -99,7 +99,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4I'})
+    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J'})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -211,8 +211,93 @@ test('NPC-4I · quay hướng qua WS, giữ đường chạy, giới hạn ghế
  for(const client of [watch,a,b]){client.send({op:'logout'});await once(client.ws,'close')}
 })
 
+const desktop={social:true,pointer:true,outdoors:true,actions:1}
+const lastActions=c=>c.events.findLast(e=>e.actions)?.actions
+const option=(c,actionKey)=>({actionKey,catalog:c.events.findLast(e=>e.actionCatalog)?.actionCatalog})
+async function logout(...clients){
+ for(const c of clients){c.send({op:'logout'});await once(c.ws,'close')}
+}
+
+test('NPC-4J · ba ghế đồng thời, đồng bộ muộn, reconnect, máy khách cũ và tiếp quản',async t=>{
+ const a=await join(t,'A',desktop),b=await join(t,'B',desktop),id=a.frame.own
+ const first=a.events.find(e=>e.full)
+ assert.deepEqual(first.actionKeys,['wave','dance','clap','rest'])
+ a.command('actionStart',option(a,'dance'))
+ const dance=await until(()=>lastActions(b)[id]?.state==='PLAYING'&&lastActions(b)[id])
+ assert.deepEqual(dance,lastActions(a)[id])
+ await delay(550)
+ const c=await join(t,'C',desktop)
+ assert.equal(lastActions(c)[id].startedAt,dance.startedAt)
+ assert.ok(c.frame.time-dance.startedAt>=500)
+ b.command('actionStart',option(b,'rest'))
+ c.command('actionStart',option(c,'clap'))
+ await until(()=>[a,b,c].every(x=>Object.keys(lastActions(x)).length===3))
+ assert.deepEqual(Object.values(lastActions(b)).map(s=>s.actionKey).sort(),['clap','dance','rest'])
+ await until(()=>!lastActions(a)[c.frame.own])
+ const legacy=await join(t,'D',{social:true,outdoors:true})
+ assert.deepEqual(legacy.events.find(f=>f.full).actionKeys,[])
+ assert.equal(legacy.frame.actions,undefined)
+ const pos=a.frame.people.find(r=>r[0]===id).slice(4,6)
+ const n=b.frame.no
+ a.command('face',{goal:[pos[0]+20,pos[1]-20]})
+ await until(()=>b.frame.no>n&&b.frame.people.find(r=>r[0]===id)[6]===4)
+ assert.equal(lastActions(b)[id].actionInstanceId,dance.actionInstanceId)
+ assert.deepEqual(a.frame.people.find(r=>r[0]===id).slice(4,6),pos)
+ c.ws.terminate()
+ await once(c.ws,'close')
+ const again=await join(t,'C',desktop)
+ assert.equal(lastActions(again)[id].startedAt,dance.startedAt)
+ const watch=await join(t,'A',desktop)
+ watch.command('actionStart',option(a,'wave'))
+ assert.equal((await watch.next('actionResult')).reason,'readonly')
+ watch.command('take')
+ await until(()=>watch.frame.active&&!lastActions(b)[id])
+ assert.equal(lastActions(b)[b.frame.own].actionKey,'rest')
+ b.ws.terminate()
+ await until(()=>!lastActions(watch)[b.frame.own])
+ await logout(legacy,a,watch,again)
+})
+
+test('NPC-4J · chạy, từ chối lệnh giả, dừng đúng lượt, trở về chạy và đổi cảnh',async t=>{
+ const a=await join(t,'E',desktop),id=a.frame.own
+ const row=()=>a.frame.people.find(r=>r[0]===id)
+ const command=async(op,params,reason)=>{
+  const {seq}=a.command(op,params)
+  await until(()=>a.events.some(e=>e.type==='actionResult'&&e.seq===seq&&e.reason===reason))
+ }
+ const [x,y]=row().slice(4,6)
+ a.command('pointNow',{goal:[x+16,y]})
+ await until(()=>row()[12]==='run')
+ await command('actionStart',{...option(a,'wave'),duration:100,playbackSpeed:5},'format')
+ await command('actionStart',{...option(a,'wave'),catalog:'old'},'stale')
+ await command('actionStart',option(a,'idle'),'unavailable')
+ assert.equal(row()[12],'run')
+ a.command('actionStart',option(a,'dance'))
+ const s=await until(()=>lastActions(a)[id])
+ assert.equal(row()[12],'idle')
+ const foot=row().slice(4,6)
+ await delay(250)
+ assert.deepEqual(row().slice(4,6),foot)
+ a.command('pointNow',{goal:[x+16,y]})
+ await until(()=>row()[12]==='run'&&!lastActions(a)[id])
+ a.command('actionStart',option(a,'dance'))
+ const second=await until(()=>lastActions(a)[id])
+ await command('actionStop',{actionInstanceId:s.actionInstanceId},'stale')
+ assert.equal(lastActions(a)[id].actionInstanceId,second.actionInstanceId)
+ a.command('actionStop',{actionInstanceId:second.actionInstanceId})
+ await until(()=>!lastActions(a)[id])
+ await delay(220)
+ a.command('actionStart',option(a,'rest'))
+ await until(()=>lastActions(a)[id])
+ a.command('pointNow',{goal:[x+15,y]})
+ assert.equal((await a.next('reject')).reason,'locked')
+ a.command('scene',{outdoors:false})
+ await until(()=>!lastActions(a)[id])
+ await logout(a)
+})
+
 test('NPC-4I · đồng ý gặp và trò chuyện khóa hướng, kết thúc cho phép quay và đi đến cảng',async t=>{
- const pc={social:true,pointer:true,outdoors:true}
+ const pc=desktop
  const a=await join(t,'A',pc),b=await join(t,'B',pc)
  const phase=(c,key)=>until(()=>c.events.find(f=>f.type==='social'&&f.phase===key),14500)
  const [target,ticket]=await until(()=>a.frame.contacts?.find(([id])=>id===b.frame.own))
@@ -221,6 +306,8 @@ test('NPC-4I · đồng ý gặp và trò chuyện khóa hướng, kết thúc c
  b.command('answer',{meeting:invite.meeting,accept:true})
  const chat=await phase(a,'chat')
  assert.equal(chat.meeting,(await phase(b,'chat')).meeting)
+ a.command('actionStart',option(a,'dance'))
+ assert.equal((await a.next('actionResult')).reason,'readonly')
  const row=()=>a.frame.people.find(r=>r[0]===a.frame.own)
  const pos=row().slice(4,7)
  const goal=[pos[0],pos[1]+(pos[2]===10?-30:30)]
@@ -256,7 +343,7 @@ test('the owner controls the existing Captain', async t => {
 })
 
 test('CF-04I · đổi nhân vật tại chỗ, chỉ Owner, cùng ghế và số người',async t=>{
-  const a=await join(t,'captain'), b=await join(t,'A')
+  const a=await join(t,'captain',desktop), b=await join(t,'A',desktop)
   const choice={characterId:'worker',assetVersion:3}
   b.command('carSwitch',choice)
   assert.equal((await b.next('carResult')).ok,false)
@@ -265,9 +352,13 @@ test('CF-04I · đổi nhân vật tại chỗ, chỉ Owner, cùng ghế và s�
   assert.equal(a.frame.carSwitch??a.events.find(f=>f.full).carSwitch,true)
   const instance=a.frame.instances[own].instanceId
   const pose=body(a.frame).slice(4,7)
+  a.command('actionStart',option(a,'dance'))
+  await until(()=>lastActions(b)[own])
   a.command('carSwitch',choice)
   assert.equal((await a.next('carResult')).ok,true)
   await until(()=>body(b.frame)?.[19]==='worker')
+  assert.equal(lastActions(b)[own],undefined)
+  assert.deepEqual(a.events.findLast(e=>e.actionKeys).actionKeys,[])
   for(const f of [a.frame,b.frame]){
     const row=body(f)
     assert.equal(f.online,2)
@@ -292,7 +383,9 @@ test('CF-04I · đổi nhân vật tại chỗ, chỉ Owner, cùng ghế và s�
 test('CF-04J · cùng mẫu, cá thể và ghế riêng, từ chối điều khiển ngoài Human',async t=>{
  const a=await join(t,'A')
  for(const mode of ['AI','Script','None']){
-  const b=await join(t,mode)
+  const b=await join(t,mode,desktop)
+  b.command('actionStart',{actionKey:'dance',catalog:'x'})
+  assert.equal((await b.next('actionResult')).reason,'readonly')
   const {instances,own}=b.frame
   assert.equal(instances[own].controller,mode)
   assert.equal(instances[own].characterId,instances[a.frame.own].characterId)

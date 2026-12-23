@@ -1,3 +1,4 @@
+import {ActionRoom} from './actions.mjs'
 import {face} from './facing.mjs'
 import {clientAnimation,simulationClip,canSwitch,setCharacter} from './car.mjs'
 import http from 'node:http'
@@ -30,8 +31,10 @@ const connected=(p,now)=>p&&!p.closed&&p.ws.readyState===1&&p.verified&&p.synced
 const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true})
 // Một ghế mạng có thể vẫn kết nối ở chế độ quan sát. Chỉ ghế Human đã xác minh mới phát lệnh.
 const human=m=>m?.controller==='Human'&&m.actor.instanceId===m.instanceId&&m.controlRevision>=(settings?.version??0)
-let catalogTimer
+const actions=new ActionRoom(()=>world,()=>settings,()=>{dirty=true})
+let catalogTimer,carRevision=0
 function catalogChanged(){
+ carRevision++
  if(catalogTimer||draining)return
  catalogTimer=setTimeout(()=>{catalogTimer=null;refreshAssignments()},1500)
 }
@@ -44,6 +47,7 @@ function refreshAssignments(){
  }
 }
 function settingsChanged(){
+ actions.settingsChanged(Date.now())
  dirty=true
  if([...members.values()].some(m=>m.controlRevision<settings.version))refreshAssignments()
 }
@@ -83,7 +87,7 @@ function presence(){
  if(!ready||draining)return
  const now=performance.now(),roster=controllers().map(m=>[m.actor.id,pingMs(m.owner,now)])
  for(const p of peers)if(connected(p,Date.now())&&p.m)
-  send(p,{type:'presence',epoch,map:world.map.version,seat:p.control,online:roster.length,ping:pingMs(p,now),roster})
+  send(p,{type:'presence',epoch,map:world.map.version,seat:p.control,online:roster.length,ping:pingMs(p,now),roster,time:Date.now()})
 }
 let presenceQueued=false
 function announce(){
@@ -128,13 +132,15 @@ function publish(single=null,full=false){
   }
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
   if(p.social&&active)f.contacts=contacts
-  if(full){f.face=true;f.actionKeys=[];f.carSwitch=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="NPC-4I";announce()}
+  actions.frame(p,f)
+  if(full){f.face=true;f.carSwitch=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="NPC-4J";announce()}
   p.sentConfig=configVersion
   send(p,f)
  }
  if(!single){for(const a of w.people)a.trace=[];dirty=false}
 }
 function dropActor(m){
+ actions.clear(m)
  meetings.leave(m)
  if(m.actor===world.captain){
   world.stop(m.actor);m.actor.displayName=captain.name;m.actor.car=null;m.actor.characterId='npc_001';m.actor.instanceId=world.idleInstance
@@ -150,6 +156,7 @@ function detach(p,immediate=false){
  p.synced=p.verified=false;p.token=null;p.m=null
  if(!m)return
  if(m.owner===p){
+  actions.clear(m)
   meetings.leave(m,'Người kia đã ngắt kết nối.')
   world.stop(m.actor,'disconnect');m.owner=null;m.until=Date.now()+grace
   if(immediate){
@@ -170,12 +177,13 @@ function deny(p,why,now=true){
 function take(p){
  announce()
  const m=p.m,old=m.owner
+ actions.clear(m)
  meetings.leave(m,'Phiên điều khiển đã thay đổi.')
  if(old&&old!==p){old.control=randomUUID();send(old,{type:'watch'})}
  m.owner=p;m.until=0;p.control=randomUUID()
  dirty=true
 }
-function attach(p,u,started){
+function attach(p,u,started,revision){
  if(!['owner','manager','resident'].includes(u.role)||!u.instanceId||u.anchor!==(u.role==='owner'))throw Error('member')
  let m=members.get(u.member)
  if([...members.values()].some(other=>other.uid===u.uid&&other.id!==u.member))throw Error('member')
@@ -185,7 +193,10 @@ function attach(p,u,started){
   u.car=m.actor.car
   u.cid=m.cid
  }
- if(m&&(m.cid!==characterKey(u)||m.actor.appearanceId!==u.model))meetings.leave(m,'Nhân vật đã thay đổi.')
+ if(m&&(m.cid!==characterKey(u)||m.actor.appearanceId!==u.model)){
+  actions.clear(m)
+  meetings.leave(m,'Nhân vật đã thay đổi.')
+ }
  if(!m){
   if(rank===98)rank++
   const n=++rank
@@ -205,6 +216,7 @@ function attach(p,u,started){
  }
  if(m.controller&&u.revision<m.controlRevision)throw Error('stale')
  if(m.controller&&m.controller!==u.controller){
+  actions.clear(m)
   meetings.leave(m,'Quyền điều khiển vừa thay đổi.')
   world.stop(m.actor)
   for(const q of peers)if(q.m===m)q.control=randomUUID()
@@ -217,6 +229,8 @@ function attach(p,u,started){
  }
  setCharacter(m,u.car)
  m.cid=characterKey(u)
+ m.carRevision=revision
+ actions.catalog(m)
  p.m=m;p.verified=true;p.deadline=Math.min(Date.now()+90000,u.expiry)
  p.due=Date.now()+55000
  if(!m.owner)take(p)
@@ -232,20 +246,20 @@ async function check(p,token,force=false){
  if(p.closed||p.checking||!ready||draining)return
  let timeout
  p.checking=true
- const before=p.m,started=performance.now()
+ const before=p.m,started=performance.now(),revision=carRevision
  if(force&&before)pause(p)
  try{
   const u=await Promise.race([data.verify(token),new Promise((_,bad)=>{timeout=setTimeout(()=>bad(Error('timeout')),12000).unref()})])
   if(p.closed||p.pending||draining)return
   if(before&&(u.uid!==before.uid||u.member!==before.id))return deny(p,'changed')
   if(!ready)return deny(p,'network',false)
-  attach(p,u,started)
+  attach(p,u,started,revision)
   p.token=token
   if(!before||p.m.actor.configVersion!==settings.version||p.m.actor.configModel!==u.model){
    settings.bind(p.m)
    p.m.actor.configModel=u.model
   }
-  if(p.m.controlRevision<(settings.version??0))p.due=0
+  if(revision!==carRevision||p.m.controlRevision<(settings.version??0))p.due=0
   if(p.map===world.map.version){
    p.synced=true;publish(p,true)
   }else requestMap(p)
@@ -262,9 +276,9 @@ async function check(p,token,force=false){
  }
 }
 function requestMap(p){
- if(p.m?.owner===p)meetings.leave(p.m)
+ if(p.m?.owner===p){meetings.leave(p.m);actions.clear(p.m)}
  p.synced=false;p.until=Date.now()+30000
- send(p,{type:'map',map:world.map.version,social:true,pointer:true})
+ send(p,{type:'map',map:world.map.version,social:true,pointer:true,actions:1})
 }
 async function reload(){
  if(draining)return
@@ -275,7 +289,7 @@ async function reload(){
    if(draining)return
    if(world?.map.key!==raw.key){
     ready=false
-    for(const m of members.values())meetings.leave(m,'Bản đồ vừa thay đổi.')
+    for(const m of members.values()){actions.clear(m);meetings.leave(m,'Bản đồ vừa thay đổi.')}
     for(const p of peers)if(p.verified){p.synced=false;send(p,{type:'loading'})}
     const map=build(raw)
     if(!world){
@@ -318,9 +332,11 @@ async function switchCharacter(p,b,now){
   const car=await data.ownerChoice(p.token,m.id,b.characterId,b.assetVersion)
   if(!connected(p,Date.now())||draining||!ready||p.m!==m||m.owner!==p||seat!==p.control||
      m.role!=='owner'||!human(m)||a!==m.actor||m.meeting||world.map.version!==b.map)return reply(false)
+  actions.clear(m)
   world.stop(a)
   a.phase=0;a.trace=[]
   setCharacter(m,car)
+  actions.catalog(m)
   m.switchedAt=performance.now()
   settings.bind(m)
   publish()
@@ -351,6 +367,8 @@ function receive(p,b){
   p.social=b.social===true
   p.pointer=b.pointer===true
   p.outdoors=p.social&&b.outdoors===true
+  p.actions=p.social&&b.actions===1
+  if(p.m.owner===p&&(!p.outdoors||!p.actions))actions.clear(p.m)
   p.map=b.map;p.synced=true
   startWatching()
   freshProbe(p)
@@ -365,13 +383,26 @@ function receive(p,b){
  if(b.op==='sync'){freshProbe(p);publish(p,true);return}
  const m=p.m,a=m.actor
  const social=typeof b.op==='string'&&Object.hasOwn(socialFields,b.op)
- const reject=reason=>send(p,b.op==='face'?{type:'faceResult',seq:b.seq,reason}:social?{type:'social',event:'problem',seat:p.control,seq:b.seq,message:'Thao tác không còn phù hợp.'}:{type:'reject',reason,seq:b.seq})
+ const action=b.op==='actionStart'||b.op==='actionStop'
+ const reject=reason=>{
+  if(action)return send(p,{type:'actionResult',seat:p.control,seq:b.seq,reason})
+  if(b.op==='face')return send(p,{type:'faceResult',seq:b.seq,reason})
+  if(social)return send(p,{type:'social',event:'problem',seat:p.control,seq:b.seq,message:'Thao tác không còn phù hợp.'})
+  send(p,{type:'reject',reason,seq:b.seq})
+ }
  if(b.epoch!==epoch||b.map!==world.map.version||b.seat!==p.control||b.id!==a.id)return reject('stale')
  if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
  p.seq=b.seq
  if(b.op==='carSwitch')return void switchCharacter(p,b,now)
  if(m.switching)return reject('busy')
  if(!human(m)&&b.op!=='wall')return reject('readonly')
+ if(action){
+  if(b.op==='actionStart'&&m.carRevision!==carRevision)return reject('stale')
+  const error=actions.command(p,b,now)
+  if(error)return reject(error)
+  publish()
+  return
+ }
  if(b.op==='face'){
   if(m.owner!==p||!p.outdoors||meetings.locked(m))return reject('readonly')
   const error=face(p,b,now)
@@ -381,6 +412,7 @@ function receive(p,b){
  }
  if(social){
   if(!p.social||m.owner!==p||Object.keys(b).some(k=>!['op','epoch','map','id','seq','seat',...socialFields[b.op]].includes(k)))return reject('format')
+  if(b.op==='scene'&&b.outdoors===false)actions.clear(m)
   return meetings.command(p,b,now)
  }
  const fields={wall:['house'],take:[],point:['goal'],pointNow:['goal'],door:['house'],confirm:['cmd','rev'],cancel:['cmd','rev']}
@@ -404,6 +436,7 @@ function receive(p,b){
   send(p,{type:'social',event:'blocked',seat:p.control,seq:b.seq,message:'Hãy kết thúc tương tác trước khi di chuyển.'})
   return
  }
+ if(m.action&&!m.action.interruptible)return reject('locked')
  let ok=false
  if(b.op==='point'||b.op==='pointNow'){
   if(!Array.isArray(b.goal)||b.goal.length!==2||!b.goal.every(x=>Number.isFinite(x)&&Math.abs(x)<384))return reject('point')
@@ -418,6 +451,7 @@ function receive(p,b){
   if(b.op==='confirm'){if(!a.trip.pending)return reject('rev');ok=world.confirm(a)}
   else{world.stop(a);ok=true}
  }
+ if(ok&&a.trip)actions.cancel(m)
  publish()
  if(!ok)return reject('route')
  send(p,{type:'ok',seq:b.seq,rev:a.rev,seat:p.control,cmd:a.command,follow:!!a.trip?.run&&!a.trip.pending})
@@ -442,7 +476,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4I'})
+  return end(ok?200:503,{ready:ok,version:'NPC-4J'})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'){
@@ -517,6 +551,7 @@ const simulation=setInterval(()=>{
   const s=[...peers].find(p=>p.m===m&&p.verified&&p.synced)
   if(s)take(s);else dropActor(m)
  }
+ actions.step(now)
  meetings.step(now)
  if(dirty)publish()
  while(debt>=1){
@@ -562,6 +597,6 @@ process.once('SIGTERM',shutdown)
 process.once('SIGINT',shutdown)
 server.on('error',()=>{console.error('Server could not listen');process.exit(1)})
 server.listen(port,bind,()=>{
- console.log('Diary Island Server NPC-4I listening on port',port)
+ console.log('Diary Island Server NPC-4J listening on port',port)
  reload()
 })

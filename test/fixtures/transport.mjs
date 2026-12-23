@@ -1,3 +1,4 @@
+import {clips} from './actions.mjs'
 import {randomUUID} from 'node:crypto'
 const instances=new Map()
 // Loaded by the test runner in the child process. Never connects to Supabase.
@@ -72,7 +73,7 @@ globalThis.fetch = async (uri, options) => {
       const cid=role==='owner'?'npc_001':name==='B'?'RES_F001':'RES_M001'
       const asset=role==='owner'&&selection?selection:name==='missing'?null:{
         characterId:cid,characterName:role==='owner'?'Arthur':'Mẫu dùng chung',
-        metadata:{appearanceId:cid},assetVersion:3,status:'published',visibility:'members',animations:[]}
+        metadata:{appearanceId:cid},assetVersion:3,status:'published',visibility:'members',animations:clips(cid).slice(3)}
       return reply({asset,characterId:asset?.characterId,revision:7,instanceId:instances.get(id),
         controller:['AI','Script','None'].includes(name)?name:'Human'})
     }
