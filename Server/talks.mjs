@@ -17,7 +17,7 @@ const errors={
  "resident_daily": "Bạn đã đạt giới hạn request/ngày với NPC này.",
  "npc_daily": "NPC đã đạt giới hạn request/ngày.",
  "connection_daily": "Kết nối ICC đã đạt giới hạn request/ngày.",
- "pricing": "ICC chưa có đơn giá cho Model ID này.",
+ "pricing": "Model chưa có đơn giá hợp lệ hoặc đang tắt trong ICC.",
  "per_call": "Dự phòng vượt trần USD mỗi lượt của kết nối ICC.",
  "npc_budget": "Ngân sách ICC của NPC không đủ cho lượt mới.",
  "connection_budget": "Ngân sách kết nối ICC không đủ cho lượt mới.",
@@ -122,7 +122,7 @@ export class Talks{
   this.state(s,'CONVERSATION_REQUEST')
   this.actions.clear(n);this.actions.clear(m)
   face(w,m.actor,n.actor);face(w,n.actor,m.actor)
-  s.opening=this.edge(s,'open',{place:whereabouts(w,n.actor),resident:m.name})
+  s.opening=this.edge(s,'open',{place:whereabouts(w,n.actor)})
   try{
    const result=await s.opening
    if(!this.sessions.has(m)||this.sessions.get(m)!==s)return
@@ -143,7 +143,7 @@ export class Talks{
   this.actions.clear(s.n);this.animate(s.m)
   this.private(s,'thinking',{request:b.request})
   try{
-   await this.edge(s,'say',{request:b.request,text:b.text,retry:b.retry},turn.abort)
+   await this.edge(s,'say',{place:whereabouts(this.world(),s.n.actor),request:b.request,text:b.text,retry:b.retry},turn.abort)
    s.history.push({side:'npc',text:turn.answer})
    this.private(s,'done',{request:b.request})
   }catch(e){

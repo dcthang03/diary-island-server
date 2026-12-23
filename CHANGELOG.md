@@ -1,5 +1,9 @@
 # Nhật ký thay đổi
 
+## ICC-NPC-03 · 24/12/2026
+
+Bỏ tên hiển thị khỏi vé mở Talk. Gửi địa điểm theo máy chủ khi mở và tiếp tục hội thoại. Ký ức riêng và tên gọi không được phát qua phòng. Giữ HUD-02, xác thực chủ thể và quyền điều khiển hiện có.
+
 ## ICC-NPC-04L · 23/12/2026
 
 Thêm kiểm tra vị trí trên LaneGrid, lưu Current/Home/Spawn bằng vé một lần, chờ hết Talk trước khi di chuyển. Phục hồi hội thoại khi kết nối lại đúng ghế và truyền ngữ cảnh thật cho lời mở đầu.
