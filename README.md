@@ -1,5 +1,9 @@
 # Diary Island Server
 
+## [CF-04J · Kiến trúc nhân vật hợp nhất](docs/CF-04J.md)
+
+Tách ID mẫu, ID cá thể và phiên điều khiển. Áp dụng cấu hình theo cá thể, kiểm tra quyền Human và giữ giao thức cũ.
+
 ## CF-04 · Đồng bộ hoạt ảnh
 
 [Quy tắc máy chủ](Server/car.mjs) loại các trường điều khiển hoạt ảnh do máy khách tự gửi. Máy chủ kiểm tra quyền thành viên, ghế điều khiển và lệnh trò chơi theo cơ chế hiện hữu. Tên hoạt ảnh và pha trong gói tin lấy từ trạng thái mô phỏng đã xác thực của nhân vật. Động tác mới trong CAR chỉ là tài nguyên. Muốn sử dụng trong trò chơi cần có luật gameplay và quyền tương ứng. Định dạng gói tin được giữ nguyên.

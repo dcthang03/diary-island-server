@@ -1,5 +1,9 @@
 # Nhật ký thay đổi
 
+## [CF-04J · Kiến trúc nhân vật hợp nhất](docs/CF-04J.md)
+
+Tách ID mẫu, ID cá thể và phiên điều khiển. Áp dụng cấu hình theo cá thể, kiểm tra quyền Human và giữ giao thức cũ.
+
 ## [ICC-02A · 23/12/2026](docs/ICC-02A.md)
 
 - Nhận quy tắc động tác từ ICC theo ID CAR, đọc vận tốc tuyệt đối và hệ số cũ, dùng mặc định của gói cho từng trường chưa đặt.

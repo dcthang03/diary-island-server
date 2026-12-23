@@ -15,10 +15,10 @@ export function validateSettings(data, island, member) {
     const {target,activity,movement,movementSpeed,playback}=row
     const character=typeof target==='string'&&/^character:[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(target)
     const absolute=movementSpeed!==undefined
-    const key = target+'|'+activity
+    const key = (target==='npc:NPC_001'?'character:npc_001':target)+'|'+activity
     if ((!common.includes(target) && !(member && target === 'member:'+member) && !character) ||
         typeof activity!=='string' || (activity!==''&&!/^[a-z][a-z0-9_]{0,95}$/.test(activity)) || rules.has(key) ||
-        (absolute&&((!character&&target!=='npc:NPC_001')||!activity||movement!==undefined||
+        (absolute&&((!character&&target!=='npc:NPC_001'&&!(member&&target==='member:'+member))||!activity||movement!==undefined||
           !Number.isFinite(movementSpeed)||movementSpeed<0||movementSpeed>30||
           (movementSpeed===0&&['walk','run'].includes(activity)))) ||
         (movement !== undefined && (activity === 'idle' || !valid(movement,.1,5))) ||
@@ -27,18 +27,19 @@ export function validateSettings(data, island, member) {
         (!absolute && movement === undefined && playback === undefined && row.characterScale===undefined)) throw Error('rule')
     rules.set(key,row)
   }
-  return {rules, version:data.version, hasMembers:data.hasMembers}
+  return {rules, legacyScopes:data.legacyScopes??{},version:data.version, hasMembers:data.hasMembers}
 }
 
 // Các gói CAR có thể bổ sung động tác ngoài những trạng thái di chuyển của mô phỏng.
 export function resolveAction(actor,snapshot,id,activity){
-  const npc=actor.appearanceId==='NPC_001'
   const car=actor.car
-  const legacy=car?.characterId==='npc_001'
-  const targets=car&&!legacy
-    ? ['global',car.characterType?.toLowerCase()==='npc'?'type:npc':'type:resident','character:'+car.characterId]
-    : npc?['global','type:npc','npc:NPC_001']:['global','type:resident','member:'+id]
-  const base=npc?captainMotion:banks.get(actor.appearanceId).atlas.motion
+  const cid=car?.characterId??(actor.appearanceId==='NPC_001'?'npc_001':actor.appearanceId)
+  const legacy=cid==='npc_001'
+  const saved=snapshot.legacyScopes?.[cid]
+  const group=['type:npc','type:resident'].includes(saved)?saved:
+    !car&&!snapshot.legacyScopes?.[cid]?(legacy?'type:npc':'type:resident'):undefined
+  const targets=['global',group,'character:'+cid,id&&'member:'+id].filter(Boolean)
+  const base=banks.get(actor.appearanceId)?.atlas.motion??captainMotion
   const clip=car?.animations.find(a=>a.animationKey===activity)
   const standard=base[activity+'Speed']
   const speed=clip?.defaultMovementSpeed
@@ -59,7 +60,7 @@ export function resolveAction(actor,snapshot,id,activity){
 }
 
 export function configure(actor,snapshot,id){
-  const base=actor.appearanceId==='NPC_001'?captainMotion:banks.get(actor.appearanceId).atlas.motion
+  const base=banks.get(actor.appearanceId)?.atlas.motion??captainMotion
   const motion={...base},fps={}
   for(const activity of activities){
     const {movementSpeed,animationPlaybackSpeed,scale,clip}=resolveAction(actor,snapshot,id,activity)
@@ -93,7 +94,7 @@ export class LiveSettings {
     }
     const cached = this.personal.get(m.id)
     configure(m.actor,cached ?? this.current,m.id)
-    if (this.current.hasMembers && m.actor !== this.world.captain && !cached) {
+    if (this.current.hasMembers && m.id && !cached) {
       m.actor.configVersion = null
       this.refresh()
     }
@@ -108,7 +109,7 @@ export class LiveSettings {
       const personal = new Map()
       const pending = []
       if (next.hasMembers) for (const m of this.members.values()) {
-        if (m.actor === this.world.captain || !m.owner?.token) continue
+        if (!m.owner?.token) continue
         if (next.version === this.version && this.personal.has(m.id)) personal.set(m.id,this.personal.get(m.id))
         else pending.push(m)
       }
@@ -122,7 +123,7 @@ export class LiveSettings {
       }
       if (this.stopped || (next.version === this.version && !pending.length)) return
       for (const m of this.members.values()) {
-        if (next.hasMembers && m.actor !== this.world.captain && m.owner?.token && !personal.has(m.id)) {
+        if (next.hasMembers && m.owner?.token && !personal.has(m.id)) {
           this.queued = true
           return
         }
@@ -130,7 +131,7 @@ export class LiveSettings {
       this.personal = personal
       this.current = next
       configure(this.world.captain,next)
-      for (const m of this.members.values()) if (m.actor !== this.world.captain) configure(m.actor,personal.get(m.id) ?? next,m.id)
+      for (const m of this.members.values()) configure(m.actor,personal.get(m.id) ?? next,m.id)
       this.changed()
     } catch {
       // Migration chưa cài, mất mạng hoặc dữ liệu không hợp lệ. Giữ nguyên bản tốt gần nhất.

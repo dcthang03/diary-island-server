@@ -62,3 +62,19 @@ test('ICC-02A · dùng CAR, tách tốc độ và nhận khóa động tác mớ
  configure(actor,snapshot([{target:'npc:NPC_001',activity:'walk',movement:2}]))
  assert.equal(actor.motion.walkSpeed,3)
 })
+
+test('CF-04J · cấu hình cá thể ghi đè mẫu chung, phân loại cũ không cấp quyền',()=>{
+ const actor=makeCaptain(0,banks.get('NPC_001').atlas)
+ actor.car={characterId:'same',characterType:'npc',animations:[]}
+ const config=validateSettings({island:'i',version:1,hasMembers:true,rules:[
+  {target:'character:same',activity:'walk',movementSpeed:2.5,playback:1.6},
+  {target:'character:same',activity:'',characterScale:3},
+  {target:'member:a',activity:'',characterScale:4},
+  {target:'member:a',activity:'walk',movementSpeed:4.3}
+ ]},'i','a')
+ const a=resolveAction(actor,config,'a','walk')
+ actor.car.characterType='other'
+ const b=resolveAction(actor,config,'b','walk')
+ assert.deepEqual([a.movementSpeed,a.scale,a.animationPlaybackSpeed],[4.3,4,1.6])
+ assert.deepEqual([b.movementSpeed,b.scale,b.animationPlaybackSpeed],[2.5,3,1.6])
+})

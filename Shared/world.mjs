@@ -45,6 +45,7 @@ export class World extends Traffic{
   this.map=map
   this.captain=makeCaptain(0,banks.get('NPC_001').atlas)
   this.captain.rank=99
+  this.captain.characterId='npc_001'
   this.spawn(this.captain,[spawn])
   if(this.backlog.length)throw Error('captain spawn')
  }
@@ -58,9 +59,9 @@ export class World extends Traffic{
   return [onDeck([i%2?-67:-37,61]),...Array.from({length:100},(_,j)=>onDeck([-81+(j%14)*6,66-Math.floor(j/14)*5]))]
  }
  add(id,rank,profile){
-  if(profile.model==='NPC_001')return this.captain
+  if(profile.anchor===true)return this.captain
   const points=this.options(rank)
-  const a=new CharacterEntity({id,displayName:profile.name,type:'resident',height:1.75,position:points[0],direction:rank%2?6:10},new IdleController(),banks.get(profile.model).atlas)
+  const a=new CharacterEntity({id,displayName:profile.name,type:'character',height:1.75,position:points[0],direction:rank%2?6:10},new IdleController(),banks.get(profile.model).atlas)
   a.rank=rank
   this.spawn(a,points)
   if(this.backlog.length){this.backlog=[];throw Error('spawn')}

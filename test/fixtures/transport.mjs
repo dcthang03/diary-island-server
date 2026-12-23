@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto'
+const instances=new Map()
 // Loaded by the test runner in the child process. Never connects to Supabase.
 import demo from './demo.cjs'
 
@@ -63,6 +65,16 @@ globalThis.fetch = async (uri, options) => {
           metadata:{format:'car-atlas-v1'},directions:16,enabled:true,duration:1,
           defaultMovementSpeed:[0,1.7,5.2][i],defaultAnimationPlaybackSpeed:1}))}
       return reply(selection)
+    }
+    case 'POST /rest/v1/rpc/car_my_instance': {
+      if (JSON.parse(options.body).p_member !== membership) throw Error('Wrong membership')
+      if(!instances.has(id))instances.set(id,randomUUID())
+      const cid=role==='owner'?'npc_001':name==='B'?'RES_F001':'RES_M001'
+      const asset=role==='owner'&&selection?selection:name==='missing'?null:{
+        characterId:cid,characterName:role==='owner'?'Arthur':'Mẫu dùng chung',
+        metadata:{appearanceId:cid},assetVersion:3,status:'published',visibility:'members',animations:[]}
+      return reply({asset,characterId:asset?.characterId,revision:7,instanceId:instances.get(id),
+        controller:['AI','Script','None'].includes(name)?name:'Human'})
     }
     case 'POST /rest/v1/rpc/npc4d_get_character':
       if (JSON.parse(options.body).p_member !== membership) throw Error('Wrong membership')

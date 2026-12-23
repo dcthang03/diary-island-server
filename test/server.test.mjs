@@ -9,7 +9,7 @@ import WebSocket from 'ws'
 import signature from './fixtures/signature.json' with {type:'json'}
 
 const origin = 'https://island.example'
-const users = Object.fromEntries(['A','B','captain','pending','missing','outside'].map(k => [k,randomUUID()]))
+const users = Object.fromEntries(['A','B','AI','Script','None','captain','pending','missing','outside'].map(k => [k,randomUUID()]))
 let child, base, endpoint, exited
 let output = ''
 async function until(check, timeout = 5000) {
@@ -99,7 +99,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'CF-04I'})
+    assert.deepEqual(await health.json(),{ready:true,version:'CF-04J'})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -177,7 +177,8 @@ test('the owner controls the existing Captain', async t => {
   assert.equal(owner.frame.people.filter(row => row[2] === 'NPC_001').length,1)
   await until(()=>owner.frame.configVersion===7)
   const captain=owner.frame.people.find(row=>row[2]==='NPC_001')
-  assert.deepEqual(captain.slice(16),[15,1.5,6])
+  assert.deepEqual(captain.slice(16,19),[15,1.5,6])
+  assert.equal(captain[19],'npc_001')
   const status=async()=>fetch(base+'/character-config',{headers:{origin:'https://control.rivebase.com'}}).then(r=>r.json())
   assert.equal((await status()).synced,false)
   owner.send({op:'configAck',version:7,epoch:owner.frame.epoch})
@@ -195,6 +196,7 @@ test('CF-04I · đổi nhân vật tại chỗ, chỉ Owner, cùng ghế và s�
   await until(()=>a.frame.online===2)
   const {seat,own,people}=a.frame, body=f=>f.people.find(x=>x[0]===own)
   assert.equal(a.frame.carSwitch??a.events.find(f=>f.full).carSwitch,true)
+  const instance=a.frame.instances[own].instanceId
   const pose=body(a.frame).slice(4,7)
   a.command('carSwitch',choice)
   assert.equal((await a.next('carResult')).ok,true)
@@ -204,6 +206,8 @@ test('CF-04I · đổi nhân vật tại chỗ, chỉ Owner, cùng ghế và s�
     assert.equal(f.online,2)
     assert.equal(f.people.length,people.length)
     assert.deepEqual(row.slice(4,7),pose)
+    assert.equal(f.instances[own].instanceId,instance)
+    assert.equal(f.instances[own].characterId,'worker')
     assert.equal(row[3],'Công nhân')
     assert.equal(row[7],'Idle')
     assert.deepEqual(row.slice(17),[1.7,5.2,'worker',3,3.5])
@@ -213,6 +217,26 @@ test('CF-04I · đổi nhân vật tại chỗ, chỉ Owner, cùng ghế và s�
   a.send({op:'logout'})
   await once(a.ws,'close')
   const fresh=await join(t,'captain')
+  assert.equal(fresh.frame.instances[own].instanceId,instance)
   assert.equal(body(fresh.frame)[19],'worker')
   for(const c of [fresh,b])c.send({op:'logout'})
+})
+
+test('CF-04J · cùng mẫu, cá thể và ghế riêng, từ chối điều khiển ngoài Human',async t=>{
+ const a=await join(t,'A')
+ for(const mode of ['AI','Script','None']){
+  const b=await join(t,mode)
+  const {instances,own}=b.frame
+  assert.equal(instances[own].controller,mode)
+  assert.equal(instances[own].characterId,instances[a.frame.own].characterId)
+  assert.notEqual(instances[own].instanceId,instances[a.frame.own].instanceId)
+  assert.equal(b.frame.active,false)
+  assert.equal(b.frame.people.find(x=>x[0]===own)[3],'Guest '+mode)
+  b.command('take')
+  assert.equal((await b.next('reject')).reason,'readonly')
+  b.send({op:'logout'})
+  await once(b.ws,'close')
+ }
+ a.command('point',{goal:[0,0],controller:'Human',instanceId:a.frame.instances[a.frame.own].instanceId})
+ assert.equal((await a.next('error')).reason,'format')
 })
