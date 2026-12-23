@@ -1,3 +1,4 @@
+import {Positions} from './positions.mjs'
 import {Talks} from './talks.mjs'
 import {NpcRoom,handleNpc} from './npcs.mjs'
 import {ActionRoom} from './actions.mjs'
@@ -147,6 +148,7 @@ function publish(single=null,full=false){
   if(full){f.face=true;f.npcTalk=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="NPC-4J";announce()}
   p.sentConfig=configVersion
   send(p,f)
+  if(full&&active)talks.resume(p)
  }
  if(!single){for(const a of w.people)a.trace=[];dirty=false}
 }
@@ -160,7 +162,7 @@ function dropActor(m){
  dirty=true
 }
 function detach(p,immediate=false){
- if(p.m?.owner===p)talks.end(p.m)
+ if(p.m?.owner===p){if(immediate)talks.end(p.m);else talks.suspend(p.m)}
  if(p.m)announce()
  const m=p.m
  p.synced=p.verified=false;p.token=null;p.m=null
@@ -187,7 +189,7 @@ function deny(p,why,now=true){
 function take(p){
  announce()
  const m=p.m,old=m.owner
- talks.end(m)
+ if(old||!m.chat?.suspended)talks.end(m)
  actions.clear(m)
  meetings.leave(m,'Phiên điều khiển đã thay đổi.')
  if(old&&old!==p){old.control=randomUUID();send(old,{type:'watch'})}
@@ -239,7 +241,7 @@ function attach(p,u,revision){
 function pause(p){
  announce()
  p.verified=false
- if(p.m?.owner===p){talks.end(p.m);meetings.leave(p.m,'Đang xác minh lại quyền điều khiển.');world.stop(p.m.actor);dirty=true}
+ if(p.m?.owner===p){talks.suspend(p.m);meetings.leave(p.m,'Đang xác minh lại quyền điều khiển.');world.stop(p.m.actor);dirty=true}
  send(p,{type:'checking'})
 }
 async function check(p,token,force=false){
@@ -303,6 +305,7 @@ async function reload(){
      world.captain.instanceId=world.idleInstance=randomUUID()
      settings=new LiveSettings(data.island,world,members,data.settings,settingsChanged)
      npcs=new NpcRoom(world,settings,actions,data,controllers,()=>{dirty=true})
+     npcs.positions=new Positions(npcs,talks)
      void settings.refresh()
      startWatching()
     }
@@ -366,7 +369,7 @@ function receive(p,b){
   if(b.epoch===epoch&&b.version===p.sentConfig&&b.version===settings.version&&Number.isSafeInteger(b.version))p.configAck=b.version
   return
  }
- if(b.op==='sync'){if(p.m.owner===p)talks.end(p.m);freshProbe(p);publish(p,true);return}
+ if(b.op==='sync'){freshProbe(p);publish(p,true);return}
  const m=p.m,a=m.actor
  const social=typeof b.op==='string'&&Object.hasOwn(socialFields,b.op)
  const action=b.op==='actionStart'||b.op==='actionStop'
@@ -464,11 +467,11 @@ const server=http.createServer((req,res)=>{
   res.end(body && JSON.stringify(body))
  }
  if(req.url==='/npc-ticket'&&hosts.has(req.headers.host)&&!draining&&ready)return void talks.claim(req,end)
- if(req.url==='/npc-control'&&hosts.has(req.headers.host)&&!draining&&ready)return void handleNpc(req,res,npcs,end,allowRead)
+ if((req.url==='/npc-control'||req.url==='/npc-position')&&hosts.has(req.headers.host)&&!draining&&ready)return void handleNpc(req,res,npcs,end,allowRead)
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:2})
+  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'){

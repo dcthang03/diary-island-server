@@ -1,3 +1,4 @@
+import {whereabouts} from './positions.mjs'
 import {randomUUID} from 'node:crypto'
 import {nearby,face} from './rendezvous.mjs'
 
@@ -66,7 +67,13 @@ export class Talks{
    let raw=''
    for await(const part of req){raw+=part;if(raw.length>240)return end(413)}
    const {ticket,user}=JSON.parse(raw),entry=this.tickets.get(ticket)
-   if(!entry||entry.s.m.uid!==user||Date.now()>entry.until)return end(403)
+   if(!entry||Date.now()>entry.until)return end(403)
+   if(entry.task.op==='position'){
+    if(!entry.user||entry.user!==user||!entry.valid())return end(403)
+    this.tickets.delete(ticket)
+    return end(200,entry.task)
+   }
+   if(entry.s.m.uid!==user)return end(403)
    this.tickets.delete(ticket)
    const {s,task}=entry
    if(task.op!=='close'&&(!this.valid(s)||!this.near(s)||task.op==='say'&&s.inflight?.request!==task.request))return end(403)
@@ -78,7 +85,7 @@ export class Talks{
   const task={op,session:s.id,npc:s.npc,version:s.version,instance:s.instance,language:s.language,...extra}
   this.tickets.set(ticket,{s,task,until:Date.now()+16000})
   try{
-   const timeout=AbortSignal.timeout(op==='say'?55000:19000)
+   const timeout=AbortSignal.timeout(op==='close'?19000:55000)
    const response=await fetch(this.project.url+'/functions/v1/npc-ai',{method:'POST',redirect:'error',
     headers:{apikey:this.project.publishableKey,Authorization:'Bearer '+(s.p.token||s.token),'Content-Type':'application/json'},
     body:JSON.stringify({ticket}),signal:abort?AbortSignal.any([timeout,abort.signal]):timeout})
@@ -93,12 +100,13 @@ export class Talks{
     pending+=chunk
     const rows=pending.split('\n');pending=rows.pop()
     for(const line of rows){
-     if(!this.valid(s)||!this.near(s)||abort.signal.aborted)throw Error('cancelled')
+     if((!s.suspended&&!this.valid(s))||!this.near(s)||abort.signal.aborted)throw Error('cancelled')
      const event=JSON.parse(line)
      if(event.error)throw Error(Object.hasOwn(errors,event.error)?event.error:'provider')
      if(event.done)return
      if(typeof event.delta!=='string')throw Error('provider')
      if(!turn.started){turn.started=true;this.actions.clear(s.m);this.animate(s.n)}
+     turn.answer+=event.delta
      this.private(s,'delta',{request:extra.request,delta:event.delta})
     }
    }
@@ -114,24 +122,29 @@ export class Talks{
   this.state(s,'CONVERSATION_REQUEST')
   this.actions.clear(n);this.actions.clear(m)
   face(w,m.actor,n.actor);face(w,n.actor,m.actor)
-  s.opening=this.edge(s,'open')
+  s.opening=this.edge(s,'open',{place:whereabouts(w,n.actor),resident:m.name})
   try{
    const result=await s.opening
-   if(!this.valid(s)||!this.near(s))return this.end(m)
+   if(!this.sessions.has(m)||this.sessions.get(m)!==s)return
+   if((!s.suspended&&!this.valid(s))||!this.near(s))return this.end(m)
    if(typeof result.greeting!=='string')throw Error('unavailable')
    this.state(s,'CONVERSATION_ACCEPTED')
    this.animate(n)
    s.last=Date.now()
+   s.history=[{text:result.greeting,side:'npc'}]
    this.state(s,accepted,{greeting:result.greeting})
-  }catch(e){this.end(m,errors[e.message]||errors.unavailable)}
+  }catch(e){if(this.sessions.get(m)===s)this.end(m,errors[e.message]||errors.unavailable)}
  }
  async say(s,b){
-  const turn={request:b.request,abort:new AbortController()}
+  const turn={request:b.request,answer:'',abort:new AbortController()}
+  if(!b.retry)s.history.push({side:'me',text:b.text})
+  s.history=s.history.slice(-20)
   s.inflight=turn;s.last=Date.now()
   this.actions.clear(s.n);this.animate(s.m)
   this.private(s,'thinking',{request:b.request})
   try{
    await this.edge(s,'say',{request:b.request,text:b.text,retry:b.retry},turn.abort)
+   s.history.push({side:'npc',text:turn.answer})
    this.private(s,'done',{request:b.request})
   }catch(e){
    const cancelled=turn.abort.signal.aborted
@@ -152,11 +165,12 @@ export class Talks{
   if(typeof b.task!=='string'||!this.connected(p,now)||m.owner!==p||!this.human(m)||!p.outdoors||m.role!=='owner'||!Object.hasOwn(fields,b.task)||
     Object.keys(b).some(k=>!['op','map','epoch','seat','id','seq','task',...fields[b.task]].includes(k)))return fail('Không có quyền hội thoại.')
   if(b.task==='start'){
+   if(s&&s.n.actor.id===b.target&&this.valid(s))return this.resume(p)
    if(s||m.meeting||m.action||now-(m.lastTalk||0)<1200)return fail('Hãy kết thúc tương tác hiện tại.')
    m.lastTalk=now
    const n=[...this.room().rows.values()].find(x=>x.actor.id===b.target)
    if(!n?.record.talk||n.record.takeover)return fail(errors.unavailable)
-   if(n.users>=n.record.talk.max||n.action&&!n.users)return fail(errors.busy)
+   if(n.pendingPoint&&!n.positionError||n.users>=n.record.talk.max||n.action&&!n.users)return fail(errors.busy)
    const chat={id:randomUUID(),m,n,p,instance:m.instanceId,version:n.record.version,seat:p.control,token:p.token,
     npc:n.record.id,settings:n.record.talk,last:now,seen:new Set(),
     language:typeof b.language==='string'&&/^[a-zA-Z-]{2,24}$/.test(b.language)?b.language:'vi'}
@@ -165,6 +179,7 @@ export class Talks{
     const goal=nearby(w,m.actor,n.actor,chat.settings.distance)
     if(!goal||!w.request(m.actor,goal,{meeting:'run',accept:true}))return fail('Không có đường đến gần NPC.')
    }else w.stop(m.actor)
+   if(!n.users)n.beforeTalk=n.actor.direction
    n.users=(n.users||0)+1
    w.stop(n.actor)
    m.chat=chat
@@ -196,13 +211,33 @@ export class Talks{
   this.sessions.delete(m);m.chat=null
   s.inflight?.abort.abort()
   n.users=Math.max(0,n.users-1)
-  if(!n.users)this.actions.clear(n)
+  if(!n.users){
+   this.actions.clear(n)
+   if(Number.isInteger(n.beforeTalk))n.actor.direction=n.beforeTalk
+   this.room().positions?.flush(n)
+  }
   this.actions.clear(m)
   this.state(s,'IDLE')
   if(s.opening)void s.opening.then(()=>this.edge(s,'close')).catch(()=>{})
  }
+ suspend(m){
+  const s=this.sessions.get(m)
+  if(s)s.suspended=Date.now()+15000
+ }
+ resume(p){
+  const m=p.m,s=this.sessions.get(m)
+  if(!s||p!==m.owner||p.uid!==m.uid||m.instanceId!==s.instance||!this.connected(p,Date.now()))return
+  if(s.suspended){
+   if(s.suspended<Date.now())return this.end(m)
+   s.p=p;s.token=p.token;s.seat=p.control;delete s.suspended
+  }
+  if(!this.valid(s))return this.end(m)
+  this.private(s,'restore',{phase:s.phase,history:s.history??[],
+   pending:s.inflight?{request:s.inflight.request,answer:s.inflight.answer}:null})
+ }
  step(now){
   for(const [m,s] of this.sessions){
+   if(s.suspended&&now<s.suspended)continue
    if(!this.valid(s)){this.end(m,'Phiên điều khiển đã thay đổi.');continue}
    if(s.phase==='APPROACHING'){
     if(now-s.last>90000){this.end(m,'Không thể tới gần NPC.');continue}

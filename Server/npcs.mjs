@@ -70,6 +70,7 @@ export class NpcRoom{
    a.npc=n;a.instanceId=n.instanceId;a.displayName=n.name;a.characterId=n.asset;a.car=car
    this.actions.catalog(m)
    this.configure(m)
+   this.positions?.load(m,n.placement)
   }
   this.actions.settingsChanged(Date.now())
   this.changed()
@@ -123,6 +124,7 @@ export class NpcRoom{
  tick(now){
   if(now<this.next)return
   this.next=now+500
+  for(const m of this.rows.values())if(m.pendingPoint)this.positions?.flush(m)
   const live=this.peers()
   if(!live.length||!this.loaded||now-this.lastGood>60000)return
   for(const m of this.rows.values()){
@@ -151,6 +153,10 @@ export async function handleNpc(req,res,room,end,allow){
  try{
   let raw=''
   for await(const chunk of req){raw+=chunk;if(raw.length>4096)return end(413)}
+  if(req.url==='/npc-position'){
+   const data=await room.positions.request(token,JSON.parse(raw))
+   return end(data.ok?200:409,data)
+  }
   const ok=await room.manual(token,JSON.parse(raw))
   return end(ok?200:409,{ok})
  }catch{return end(403,{ok:false})}

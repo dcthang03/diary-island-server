@@ -4,7 +4,6 @@ export const captain={
  id:'NPC_001',type:'npc',name:'Captain Arthur Whitmore',age:80,
  nationality:'British',hometown:'Falmouth, Cornwall, England',
  occupation:'Retired Merchant Ship Captain',
- greeting:'Welcome to Diary Island. I hope the sea has treated you kindly.',
  height:1.75,direction:'SW',atlas:'assets/characters/captain'
 }
 
