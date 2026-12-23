@@ -468,7 +468,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:1})
+  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:2})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'){

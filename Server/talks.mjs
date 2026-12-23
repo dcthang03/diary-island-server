@@ -4,8 +4,36 @@ import {nearby,face} from './rendezvous.mjs'
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 const fields={start:['target','language'],end:['session'],say:['session','request','text','retry'],cancel:['session','request']}
 const accepted='CONVERSATION_ACTIVE'
-const errors={busy:'NPC đang bận.',quota:'Đã hết hạn mức hội thoại.',duplicate:'Tin nhắn này đã được xử lý.',
- unavailable:'NPC chưa được cấu hình hoặc phiên không còn hợp lệ.',provider:'Chưa nhận đủ câu trả lời. Bạn có thể thử lại.'}
+const errors={
+ "busy": "NPC đang bận.",
+ "quota": "Hạn mức hội thoại cũ đã hết.",
+ "duplicate": "Tin nhắn này đã được xử lý hoặc đang chờ trả lời.",
+ "unavailable": "NPC chưa được cấu hình hoặc phiên không còn hợp lệ.",
+ "provider": "Chưa nhận đủ phản hồi từ OpenAI.",
+ "cooldown": "NPC đang nghỉ giữa hai lượt. Vui lòng chờ rồi gửi lại.",
+ "npc_rate": "Đã đạt giới hạn request/phút của NPC.",
+ "connection_rate": "Đã đạt giới hạn request/phút của kết nối ICC.",
+ "resident_daily": "Bạn đã đạt giới hạn request/ngày với NPC này.",
+ "npc_daily": "NPC đã đạt giới hạn request/ngày.",
+ "connection_daily": "Kết nối ICC đã đạt giới hạn request/ngày.",
+ "pricing": "ICC chưa có đơn giá cho Model ID này.",
+ "per_call": "Dự phòng vượt trần USD mỗi lượt của kết nối ICC.",
+ "npc_budget": "Ngân sách ICC của NPC không đủ cho lượt mới.",
+ "connection_budget": "Ngân sách kết nối ICC không đủ cho lượt mới.",
+ "openai_quota": "OpenAI báo hết quota của dự án hoặc tài khoản.",
+ "billing": "OpenAI từ chối vì tín dụng hoặc thiết lập thanh toán.",
+ "api_key": "OpenAI từ chối API Key.",
+ "model": "Không tìm thấy hoặc không được phép dùng Model ID trên OpenAI.",
+ "provider_rate": "OpenAI đang giới hạn tốc độ yêu cầu.",
+ "permission": "OpenAI từ chối quyền truy cập của dự án.",
+ "bad_request": "OpenAI từ chối tham số yêu cầu.",
+ "incomplete": "Phản hồi OpenAI chưa hoàn tất.",
+ "output_limit": "Phản hồi chạm giới hạn token đầu ra.",
+ "timeout": "Hết thời gian chờ OpenAI.",
+ "usage": "OpenAI chưa trả đủ dữ liệu token để tính phí.",
+ "cancelled": "Đã hủy phản hồi.",
+ "accounting": "Không thể ghi nhận usage của phản hồi."
+}
 export class Talks{
  tickets=new Map()
  sessions=new Map()
@@ -67,6 +95,7 @@ export class Talks{
     for(const line of rows){
      if(!this.valid(s)||!this.near(s)||abort.signal.aborted)throw Error('cancelled')
      const event=JSON.parse(line)
+     if(event.error)throw Error(Object.hasOwn(errors,event.error)?event.error:'provider')
      if(event.done)return
      if(typeof event.delta!=='string')throw Error('provider')
      if(!turn.started){turn.started=true;this.actions.clear(s.m);this.animate(s.n)}
@@ -106,7 +135,7 @@ export class Talks{
    this.private(s,'done',{request:b.request})
   }catch(e){
    const cancelled=turn.abort.signal.aborted
-   const retryable=!cancelled&&!b.retry&&!['duplicate','quota','unavailable'].includes(e.message)
+   const retryable=!cancelled&&!b.retry&&['provider','provider_rate','timeout','incomplete'].includes(e.message)
    if(retryable)s.retry={id:b.request,text:b.text}
    this.private(s,'failure',{request:b.request,retryable,message:cancelled?'Đã hủy phản hồi.':errors[e.message]||errors.provider})
   }finally{
@@ -153,7 +182,8 @@ export class Talks{
   if(s.inflight||typeof b.request!=='string'||!uuid.test(b.request)||typeof b.text!=='string'||!b.text.trim()||b.text.length>1200||
      ![0,1].includes(b.retry)||(b.retry===1?(s.retry?.id!==b.request||s.retry?.text!==b.text):s.seen.has(b.request)))
    return fail('Tin nhắn trùng hoặc không hợp lệ.')
-  if(s.seen.size>=300)return this.end(m,'Hãy mở phiên mới.')
+  // Giữ cửa sổ chống lặp cục bộ. SQL vẫn kiểm tra toàn bộ ID của phiên.
+  if(s.seen.size>=300)s.seen.delete(s.seen.values().next().value)
   s.seen.add(b.request);s.retry=null
   void this.say(s,b)
  }

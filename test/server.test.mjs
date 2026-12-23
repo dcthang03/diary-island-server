@@ -99,7 +99,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J',npcRegistry:1,npcTalk:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J',npcRegistry:1,npcTalk:2})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
