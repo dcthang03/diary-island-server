@@ -441,7 +441,7 @@ function receive(p,b){
  let ok=false
  if(b.op==='point'||b.op==='pointNow'){
   if(!Array.isArray(b.goal)||b.goal.length!==2||!b.goal.every(x=>Number.isFinite(x)&&Math.abs(x)<384))return reject('point')
-  ok=world.request(a,b.goal,{accept:b.op==='pointNow',byClick:p.pointer&&b.op==='pointNow'})
+  ok=world.request(a,b.goal,{byClick:true})
  }else if(b.op==='door'){
   const site=p.pointer&&b.house==='port'?'port':world.map.list.find(e=>e.parcel.parcelId===b.house)
   if(!site)return reject('door')
@@ -479,7 +479,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1})
+  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'||req.url==='/clock-config'){

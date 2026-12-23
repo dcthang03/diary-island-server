@@ -1,5 +1,5 @@
 import {bearing} from '../character.js?v=013605594ba1a8c5'
-import {zone} from '../owner/rules.js?v=319cf9f418560d6a'
+import {ARRIVAL_TOLERANCE,groundPace} from '../owner/rules.js'
 import {key,center} from '../owner/lanes.js?v=468131b5aa81654e'
 
 export const HZ=30,R=.35
@@ -72,18 +72,17 @@ export class Traffic{
   this.stop(a)
   a.command=++this.sequence;a.rev=0
   const d=dist(a.position,p)
-  if(!meeting&&!site&&zone(d)==='turn'){
-   if(d>1e-6)a.direction=bearing(minus(p,a.position),16)
-   this.emit(a,'turn');return true
+  if(!meeting&&!site&&groundPace(d)==='idle'){
+   this.emit(a,'arrive');return true
   }
   const plan=this.grid.plan(a.position,p,!site&&!meeting)
   if(!plan||!this.grid.clear(a.position,plan.path[0])){this.stop(a,'fail');return false}
-  if(dist(a.position,plan.goal)<(meeting ? .04 : .18)){this.emit(a,'arrive');return true}
+  if(dist(a.position,plan.goal)<(meeting ? .04 : ARRIVAL_TOLERANCE)){this.emit(a,'arrive');return true}
   // Lệnh gặp đã được cả hai đồng ý, kể cả đoạn đi bộ ngắn dưới 3 m.
   // Trên PC, khoảng cách từ chân tới điểm bấm quyết định kiểu di chuyển, kể cả khi phải đi vòng.
   const distance=byClick?d:Math.max(d,dist(a.position,plan.goal),plan.length)
-  const run=meeting?meeting==='run':distance>12+1e-8
-  a.trip={path:plan.path.slice(),goal:plan.goal,site,meeting,run,pending:run&&!accept,start:this.tick,stuck:false,
+  const run=meeting?meeting==='run':groundPace(distance)==='run'
+  a.trip={path:plan.path.slice(),goal:plan.goal,site,meeting,run,pending:run&&!accept&&!byClick,start:this.tick,stuck:false,
    avoidUntil:0,retry:0,queue:0}
   this.emit(a,a.trip.pending?'preview':'confirm')
   return true

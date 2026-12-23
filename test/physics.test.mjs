@@ -13,14 +13,16 @@ const map=build(prepare(demo))
 const engine={banks,homeBank:banks.get('NPC_001'),bind(){}}
 const create=mode=>new Scene(engine,map.nav,1,mode,20)
 
-test('the reference grid and turn, walk and run thresholds match',()=>{
+test('HUD-02B · giữ lưới, dung sai đến nơi và ngưỡng đi bộ theo điểm bấm',()=>{
   assert.equal(map.grid.keys.length,103600)
   assert.deepEqual(map.signature,signature)
   const w=create('meet'),a=w.people[0]
-  for(const d of [0,3,3.01,12,12.01]){
-    w.request(a,plus(a.position,[1,0],d))
-    const result=a.trip?a.trip.pending?'preview':'walk':'turn'
-    assert.equal(result,d<=3?'turn':d<=12?'walk':'preview')
+  for(const d of [0,.1,.5,2.99,3,3.01,12,12.01]){
+    const direction=a.direction
+    assert.ok(w.request(a,plus(a.position,[1,0],d),{byClick:true}))
+    assert.equal(a.trip?.pending??false,false)
+    assert.equal(a.trip?a.trip.run?'run':'walk':'idle',d<.18?'idle':d<=12?'walk':'run')
+    if(d<.18)assert.equal(a.direction,direction)
   }
 })
 for(const [mode,v] of Object.entries(previous)){
