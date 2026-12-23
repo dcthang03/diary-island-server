@@ -23,6 +23,11 @@ globalThis.fetch = async (uri, options) => {
   const url = new URL(uri)
   if (url.origin !== 'https://fixture.supabase.co') throw Error('Unexpected host')
   const route = options.method + ' ' + url.pathname
+  if (route === 'POST /rest/v1/rpc/island_clock_runtime') return reply({
+    islandId:'isle',realAnchorAt:1700000000000,gameAnchorMs:28800000,realHoursPerGameDay:6,
+    paused:false,lightingMode:'AUTO',lightingOverride:null,starts:[300,420,1020,1200],
+    transitionDuration:25,revision:3,updatedAt:1700000000000,updatedBy:'private'
+  })
   if (route === 'POST /rest/v1/rpc/icc_runtime') return reply({
     island:'isle',version:7,hasMembers:false,rules:[
       {target:'npc:NPC_001',activity:'run',movement:1.5,playback:2},

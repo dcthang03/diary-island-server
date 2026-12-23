@@ -100,7 +100,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -425,4 +425,29 @@ test('HUD-02 · chỉ Actor vẫy tay, hướng nhìn lấy từ cá thể đíc
  assert.deepEqual(wave.people.find(r=>r[0]===target).slice(4,7),to)
  assert.equal(b.events.some(e=>e.type==='social'&&e.event==='meeting'),false)
  await logout(a,b)
+})
+
+test('CLOCK-01A · khách, vào muộn, đồng bộ lại và nối lại dùng chung mốc',async t=>{
+ const guest=await until(async()=>(await (await fetch(base+'/presence')).json()).clock)
+ assert.equal(guest.revision,3)
+ assert.equal(guest.updatedBy,undefined)
+ const cfg=await (await fetch(base+'/clock-config',{headers:{origin:'https://control.rivebase.com'}})).json()
+ assert.equal(cfg.realAnchorAt,guest.realAnchorAt)
+ assert.equal((await fetch(base+'/clock-config',{headers:{origin:'https://other.example'}})).status,403)
+ assert.equal((await fetch(base+'/clock-config',{method:'POST'})).status,405)
+ for(const name of ['A','B','A']){
+  const client=await join(t,name)
+  const initial=await client.next('frame')
+  assert.equal(initial.clock.realAnchorAt,guest.realAnchorAt)
+  assert.equal(initial.clock.serverTime,initial.time)
+  assert.equal(initial.configVersion,7)
+  client.send({op:'sync',clock:{paused:true,revision:10}})
+  const sync=await until(()=>client.events.find(x=>x.type==='frame'&&x.full&&x.no>initial.no))
+  assert.equal(sync.clock.paused,false)
+  assert.equal(sync.clock.revision,3)
+  assert.equal(sync.clock.gameTotalMs-guest.gameTotalMs,(sync.time-guest.serverTime)*4)
+  assert.ok(client.events.filter(x=>x.type==='frame'&&!x.full).every(x=>!x.clock))
+  client.send({op:'logout'})
+  await once(client.ws,'close')
+ }
 })

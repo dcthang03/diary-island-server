@@ -11,6 +11,8 @@ import {World,build,model,HZ} from '../Shared/world.mjs'
 import {Meetings,characterKey,socialFields} from './meetings.mjs'
 import * as data from './read.mjs'
 import {LiveSettings} from './settings.mjs'
+import {IslandClock} from './island-clock.mjs'
+let clock
 let settings,settingsTimer,npcs,npcTimer
 function refreshNpcs(){
  clearTimeout(npcTimer)
@@ -131,6 +133,10 @@ function publish(single=null,full=false){
   if(!p.verified||!p.synced||!p.m||p.deadline<=Date.now())continue
   const own=p.m.actor.id,active=p.m.owner===p&&human(p.m)
   const f={type:'frame',epoch,map:w.map.version,no:++p.no,tick:w.tick,full,own,active,seat:p.control,online:users,people:[],routes:{},tracks:{},time:Date.now()}
+  if(clock.current&&(full||p.clockRevision!==clock.current.revision)){
+   f.clock=clock.snapshot(f.time)
+   p.clockRevision=f.clock.revision
+  }
   f.configVersion=configVersion
   // Bổ sung bên cạnh mảng people cũ, tuyệt đối không gửi ID tài khoản hoặc mã thành viên.
   f.instances=instances
@@ -303,6 +309,8 @@ async function reload(){
     if(!world){
      world=new World(map,epoch)
      world.captain.instanceId=world.idleInstance=randomUUID()
+     clock=new IslandClock(data.island,data.readClock,()=>{dirty=true})
+     void clock.refresh()
      settings=new LiveSettings(data.island,world,members,data.settings,settingsChanged)
      npcs=new NpcRoom(world,settings,actions,data,controllers,()=>{dirty=true})
      npcs.positions=new Positions(npcs,talks)
@@ -331,7 +339,7 @@ function refreshMembers(){
 }
 function startWatching(){
  if(draining||watchStop)return
- watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs)
+ watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs,()=>clock.hint())
 }
 function receive(p,b){
  if(p.closed)return
@@ -471,10 +479,10 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1})
+  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
- if(req.url==='/character-config'){
+ if(req.url==='/character-config'||req.url==='/clock-config'){
   const origin=req.headers.origin
   if(origin){
    if(origin!=='https://control.rivebase.com'&&!(bind==='127.0.0.1'&&origins.has(origin)))return end(403)
@@ -482,6 +490,10 @@ const server=http.createServer((req,res)=>{
    res.setHeader('Vary','Origin')
   }
   if(!ready||draining)return end(503)
+  if(req.url==='/clock-config'){
+   const snapshot=clock.snapshot()
+   return snapshot?end(200,snapshot):end(503)
+  }
   const version=settings.version,now=Date.now()
   const synced=version!==null&&world.people.every(a=>a.configVersion===version)&&
     [...peers].every(p=>!connected(p,now)||(p.sentConfig===version&&p.configAck===version))
@@ -497,7 +509,7 @@ const server=http.createServer((req,res)=>{
  if(!ready||draining)return end(503)
  if(req.url==='/presence'){
   if(!allowRead(req.socket)){res.setHeader('Retry-After','30');return end(429)}
-  return end(200,{online:online()})
+  return end(200,{online:online(),clock:clock.snapshot()})
  }
  const {version,signature,houses}=world.map
  return end(200,{version,signature,houses})
@@ -531,6 +543,7 @@ const heartbeat=setInterval(()=>{
   if(p.m&&p.verified&&now>=p.deadline)deny(p,'expired')
   else if(p.m&&p.verified&&p.due<=now&&!p.checking)check(p,p.token)
  }
+ clock?.poll(now)
  if(peers.size)presence()
  if(peers.size&&npcs&&now-(npcs.lastPoll??0)>25000){npcs.lastPoll=now;refreshNpcs()}
  if(settings&&now-(settings.lastPoll??0)>45000){
@@ -577,6 +590,7 @@ async function shutdown(){
  draining=true;ready=false
  clearInterval(simulation);clearInterval(heartbeat)
  clearTimeout(settingsTimer);clearTimeout(catalogTimer);clearTimeout(npcTimer)
+ clock?.stop()
  if(settings)settings.stopped=true
  clearTimeout(watchTimer)
  const force=setTimeout(()=>{for(const p of peers)p.ws.terminate();process.exit(0)},7000)
