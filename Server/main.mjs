@@ -1,3 +1,4 @@
+import {face} from './facing.mjs'
 import {clientAnimation,simulationClip,canSwitch,setCharacter} from './car.mjs'
 import http from 'node:http'
 import {randomUUID} from 'node:crypto'
@@ -127,7 +128,7 @@ function publish(single=null,full=false){
   }
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
   if(p.social&&active)f.contacts=contacts
-  if(full){f.carSwitch=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="CF-04J";announce()}
+  if(full){f.face=true;f.actionKeys=[];f.carSwitch=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="NPC-4I";announce()}
   p.sentConfig=configVersion
   send(p,f)
  }
@@ -263,7 +264,7 @@ async function check(p,token,force=false){
 function requestMap(p){
  if(p.m?.owner===p)meetings.leave(p.m)
  p.synced=false;p.until=Date.now()+30000
- send(p,{type:'map',map:world.map.version,social:true})
+ send(p,{type:'map',map:world.map.version,social:true,pointer:true})
 }
 async function reload(){
  if(draining)return
@@ -348,6 +349,7 @@ function receive(p,b){
   if(b.map!==world.map.version)return requestMap(p)
   if(p.synced&&p.m.owner===p)meetings.leave(p.m)
   p.social=b.social===true
+  p.pointer=b.pointer===true
   p.outdoors=p.social&&b.outdoors===true
   p.map=b.map;p.synced=true
   startWatching()
@@ -363,13 +365,20 @@ function receive(p,b){
  if(b.op==='sync'){freshProbe(p);publish(p,true);return}
  const m=p.m,a=m.actor
  const social=typeof b.op==='string'&&Object.hasOwn(socialFields,b.op)
- const reject=reason=>send(p,social?{type:'social',event:'problem',seat:p.control,seq:b.seq,message:'Thao tác không còn phù hợp.'}:{type:'reject',reason,seq:b.seq})
+ const reject=reason=>send(p,b.op==='face'?{type:'faceResult',seq:b.seq,reason}:social?{type:'social',event:'problem',seat:p.control,seq:b.seq,message:'Thao tác không còn phù hợp.'}:{type:'reject',reason,seq:b.seq})
  if(b.epoch!==epoch||b.map!==world.map.version||b.seat!==p.control||b.id!==a.id)return reject('stale')
  if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
  p.seq=b.seq
  if(b.op==='carSwitch')return void switchCharacter(p,b,now)
  if(m.switching)return reject('busy')
  if(!human(m)&&b.op!=='wall')return reject('readonly')
+ if(b.op==='face'){
+  if(m.owner!==p||!p.outdoors||meetings.locked(m))return reject('readonly')
+  const error=face(p,b,now)
+  if(error)return reject(error)
+  publish()
+  return
+ }
  if(social){
   if(!p.social||m.owner!==p||Object.keys(b).some(k=>!['op','epoch','map','id','seq','seat',...socialFields[b.op]].includes(k)))return reject('format')
   return meetings.command(p,b,now)
@@ -398,9 +407,9 @@ function receive(p,b){
  let ok=false
  if(b.op==='point'||b.op==='pointNow'){
   if(!Array.isArray(b.goal)||b.goal.length!==2||!b.goal.every(x=>Number.isFinite(x)&&Math.abs(x)<384))return reject('point')
-  ok=world.request(a,b.goal,{accept:b.op==='pointNow'})
+  ok=world.request(a,b.goal,{accept:b.op==='pointNow',byClick:p.pointer&&b.op==='pointNow'})
  }else if(b.op==='door'){
-  const site=world.map.list.find(e=>e.parcel.parcelId===b.house)
+  const site=p.pointer&&b.house==='port'?'port':world.map.list.find(e=>e.parcel.parcelId===b.house)
   if(!site)return reject('door')
   const d=world.nav.door(site)
   ok=d&&world.request(a,d,{site,accept:true})
@@ -433,7 +442,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'CF-04J'})
+  return end(ok?200:503,{ready:ok,version:'NPC-4I'})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'){
@@ -553,6 +562,6 @@ process.once('SIGTERM',shutdown)
 process.once('SIGINT',shutdown)
 server.on('error',()=>{console.error('Server could not listen');process.exit(1)})
 server.listen(port,bind,()=>{
- console.log('Diary Island Server CF-04J listening on port',port)
+ console.log('Diary Island Server NPC-4I listening on port',port)
  reload()
 })

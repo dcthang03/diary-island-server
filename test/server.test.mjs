@@ -85,11 +85,11 @@ async function connect(t) {
   }
 }
 
-async function join(t,name) {
+async function join(t,name,options={}) {
   const client = await connect(t)
   const reply = await client.auth(name)
   assert.equal(reply.type,'map')
-  client.send({op:'ready',map:reply.map})
+  client.send({op:'ready',map:reply.map,...options})
   const first = await client.next('frame')
   assert.equal(first.full,true)
   return client
@@ -99,7 +99,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'CF-04J'})
+    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4I'})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -171,6 +171,73 @@ test('two clients sync a route, reject duplicate commands and transfer control',
   await once(b.ws,'close')
 })
 
+test('NPC-4I · quay hướng qua WS, giữ đường chạy, giới hạn ghế và tần suất',async t=>{
+ const pc={social:true,pointer:true,outdoors:true}
+ const a=await join(t,'A',pc), b=await join(t,'B'), watch=await join(t,'A',pc)
+ const id=a.frame.own, row=c=>c.frame.people.find(r=>r[0]===id)
+ assert.equal(a.events.find(f=>f.full).face,true)
+ await until(()=>row(b)&&a.frame.online===2)
+ const [x,y]=row(a).slice(4,6)
+ const goal=[x+35,y-35],next=b.frame.no
+ a.command('face',{goal})
+ await until(()=>b.frame.no>next&&row(b)[6]===4)
+ assert.deepEqual(row(b).slice(4,6),[x,y])
+ assert.equal(row(b)[12],'idle')
+ watch.command('face',{goal:[x-20,y]})
+ assert.equal((await watch.next('faceResult')).reason,'readonly')
+ const error=async(fields,reason)=>{
+  const cmd=a.command('face',fields)
+  await until(()=>a.events.some(e=>e.type==='faceResult'&&e.seq===cmd.seq&&e.reason===reason))
+  return cmd.seq
+ }
+ await error({goal:[0,999]},'point')
+ const stale=await error({goal,seat:'old'},'stale')
+ // Lệnh sai ghế bị loại trước khi tăng seq. Đồng bộ lại bằng chính số thứ tự bị bỏ qua.
+ a.send({op:'face',goal,seat:a.frame.seat,epoch:a.frame.epoch,map:a.frame.map,id,seq:stale})
+ await delay(140)
+ const dup=a.command('face',{goal:[x,y]})
+ await error({goal},'rate')
+ a.send(dup)
+ await until(()=>a.events.some(e=>e.type==='faceResult'&&e.reason==='order'))
+ assert.equal(row(b)[6],4)
+ a.command('pointNow',{goal:[x+16,y]})
+ await until(()=>row(a)[12]==='run')
+ const command=row(a)[10]
+ await delay(140)
+ const n=b.frame.no
+ a.command('face',{goal:[row(a)[4]-40,row(a)[5]+40]})
+ await until(()=>b.events.some(f=>f.type==='frame'&&f.no>n&&f.people.some(r=>r[0]===id&&r[6]===12&&r[10]===command&&r[12]==='run')))
+ await until(()=>row(a)[6]!==12&&row(a)[10]===command&&row(a)[12]==='run')
+ for(const client of [watch,a,b]){client.send({op:'logout'});await once(client.ws,'close')}
+})
+
+test('NPC-4I · đồng ý gặp và trò chuyện khóa hướng, kết thúc cho phép quay và đi đến cảng',async t=>{
+ const pc={social:true,pointer:true,outdoors:true}
+ const a=await join(t,'A',pc),b=await join(t,'B',pc)
+ const phase=(c,key)=>until(()=>c.events.find(f=>f.type==='social'&&f.phase===key),14500)
+ const [target,ticket]=await until(()=>a.frame.contacts?.find(([id])=>id===b.frame.own))
+ a.command('greet',{target,ticket})
+ const invite=await phase(b,'invite')
+ b.command('answer',{meeting:invite.meeting,accept:true})
+ const chat=await phase(a,'chat')
+ assert.equal(chat.meeting,(await phase(b,'chat')).meeting)
+ const row=()=>a.frame.people.find(r=>r[0]===a.frame.own)
+ const pos=row().slice(4,7)
+ const goal=[pos[0],pos[1]+(pos[2]===10?-30:30)]
+ a.command('face',{goal})
+ assert.equal((await a.next('faceResult')).reason,'readonly')
+ assert.deepEqual(row().slice(4,7),pos)
+ b.command('endChat',{meeting:chat.meeting})
+ await until(()=>a.events.find(f=>f.event==='closed'))
+ const n=a.frame.no
+ a.command('face',{goal})
+ await until(()=>a.frame.no>n&&row()[6]!==pos[2])
+ a.command('door',{house:'port'})
+ await a.next('ok')
+ assert(['walk','run'].includes(row()[12]))
+ for(const c of [a,b]){c.send({op:'logout'});await once(c.ws,'close')}
+})
+
 test('the owner controls the existing Captain', async t => {
   const owner = await join(t,'captain')
   assert.equal(owner.frame.own,'NPC_001')
@@ -234,6 +301,8 @@ test('CF-04J · cùng mẫu, cá thể và ghế riêng, từ chối điều khi
   assert.equal(b.frame.people.find(x=>x[0]===own)[3],'Guest '+mode)
   b.command('take')
   assert.equal((await b.next('reject')).reason,'readonly')
+  b.command('face',{goal:[1,1]})
+  assert.equal((await b.next('faceResult')).reason,'readonly')
   b.send({op:'logout'})
   await once(b.ws,'close')
  }
