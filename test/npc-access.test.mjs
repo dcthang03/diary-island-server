@@ -58,3 +58,11 @@ test('05 · missing projection fails closed, paid offer version, empty wallet an
  assert.equal(n.users,0)
  assert.deepEqual(p.offers,{})
 })
+
+test('NPC-06 · diagnostic messages stay in ICC for owners and residents',()=>{
+ const talks=new Talks({})
+ for(const role of ['owner','resident','manager'])for(const code of ['billing','provider_budget','api_key','model','provider_rate','timeout','accounting','parameters']){
+  assert.match(talks.error({m:{role},language:'vi'},code),/^Xin lỗi/)
+  assert.match(talks.error({m:{role},language:'en'},code),/talk later/)
+ }
+})

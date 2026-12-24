@@ -18,34 +18,15 @@ const errors={
  "resident_budget":"Bạn đã đạt hạn mức chi tiêu hôm nay.",
  "resident_month":"Bạn đã đạt hạn mức chi tiêu tháng này.",
  "busy": "NPC đang bận.",
- "quota": "Hạn mức hội thoại cũ đã hết.",
- "duplicate": "Tin nhắn này đã được xử lý hoặc đang chờ trả lời.",
- "unavailable": "NPC chưa được cấu hình hoặc phiên không còn hợp lệ.",
- "provider": "Chưa nhận đủ phản hồi từ OpenAI.",
- "cooldown": "NPC đang nghỉ giữa hai lượt. Vui lòng chờ rồi gửi lại.",
- "npc_rate": "Đã đạt giới hạn request/phút của NPC.",
- "connection_rate": "Đã đạt giới hạn request/phút của kết nối ICC.",
- "resident_daily": "Bạn đã đạt giới hạn lượt trò chuyện hôm nay.",
- "npc_daily": "NPC đã đạt giới hạn request/ngày.",
- "connection_daily": "Kết nối ICC đã đạt giới hạn request/ngày.",
- "pricing": "Model chưa có đơn giá hợp lệ hoặc đang tắt trong ICC.",
- "per_call": "Dự phòng vượt trần chi phí mỗi lượt của kết nối ICC.",
- "npc_budget": "Ngân sách ICC của NPC không đủ cho lượt mới.",
- "connection_budget": "Ngân sách kết nối ICC không đủ cho lượt mới.",
- "openai_quota": "OpenAI báo hết quota của dự án hoặc tài khoản.",
- "billing": "OpenAI từ chối vì tín dụng hoặc thiết lập thanh toán.",
- "api_key": "OpenAI từ chối API Key.",
- "model": "Không tìm thấy hoặc không được phép dùng Model ID trên OpenAI.",
- "provider_rate": "OpenAI đang giới hạn tốc độ yêu cầu.",
- "permission": "OpenAI từ chối quyền truy cập của dự án.",
- "bad_request": "OpenAI từ chối tham số yêu cầu.",
- "prompt_budget": "Prompt và ngữ cảnh vượt ngân sách token của model. ICC đã dừng trước khi gọi AI.",
- "incomplete": "Phản hồi OpenAI chưa hoàn tất.",
- "output_limit": "Phản hồi chạm giới hạn token đầu ra.",
- "timeout": "Hết thời gian chờ OpenAI.",
- "usage": "OpenAI chưa trả đủ dữ liệu token để tính phí.",
- "cancelled": "Đã hủy phản hồi.",
- "accounting": "Không thể ghi nhận usage của phản hồi."
+ "duplicate":"Tin nhắn này đã được xử lý hoặc đang chờ trả lời.",
+ "unavailable":"Chúng ta nói chuyện tiếp sau nhé.",
+ "cooldown":"Bạn đợi tôi một chút nhé.",
+ "cancelled":"Đã hủy phản hồi.",
+ // Mã nội bộ chỉ phục vụ điều phối thử lại. Không gửi nguyên nhân hoặc hóa đơn về client.
+ ...Object.fromEntries(['provider','timeout','incomplete','provider_rate','quota','npc_rate','connection_rate',
+  'npc_daily','connection_daily','pricing','per_call','npc_budget','connection_budget','global_budget','provider_budget',
+  'openai_quota','billing','api_key','model','permission','bad_request','parameters','prompt_budget','output_limit',
+  'usage','accounting'].map(code=>[code,'Chúng ta nói chuyện tiếp sau nhé.']))
 }
 export class Talks{
  tickets=new Map()
@@ -82,9 +63,10 @@ export class Talks{
   return true
  }
  error(s,reason){
-  if(s.m.role!=='owner'&&!['access','insufficient','consent_required','cooldown','duplicate','busy','sponsor','paid_off','service_limit','timeout','cancelled'].includes(reason)&&!reason?.startsWith('resident_'))
-   return 'Dịch vụ hội thoại tạm thời không khả dụng. Vui lòng thử lại sau.'
-  return errors[reason]||errors.unavailable
+  // Chẩn đoán kỹ thuật chỉ có trong ICC, kể cả khi Owner chơi trên đảo.
+  if(['access','insufficient','consent_required','cooldown','duplicate','busy','cancelled'].includes(reason))return errors[reason]
+  return /^en(?:-|$)/i.test(s.language||'')?"I'm sorry, I can't chat right now. Let's talk later.":
+   'Xin lỗi, lúc này tôi chưa thể tiếp tục trò chuyện. Chúng ta nói chuyện tiếp sau nhé.'
  }
  private(s,event,extra={}){
   const {p,m}=s
@@ -214,7 +196,7 @@ export class Talks{
    const cancelled=turn.abort.signal.aborted
    const retryable=!cancelled&&!b.retry&&['provider','provider_rate','timeout','incomplete'].includes(e.message)
    if(retryable)s.retry={id:b.request,text:b.text}
-   this.private(s,'failure',{request:b.request,retryable,message:cancelled?'Đã hủy phản hồi.':this.error(s,e.message)})
+   this.private(s,'failure',{request:b.request,retryable,pause:!cancelled&&!['access','consent_required','insufficient','cooldown','duplicate','busy','cancelled'].includes(e.message),message:cancelled?'Đã hủy phản hồi.':this.error(s,e.message)})
    if(['access','paid_off'].includes(e.message))this.end(s.m,this.error(s,e.message))
   }finally{
    if(this.sessions.get(s.m)===s){
