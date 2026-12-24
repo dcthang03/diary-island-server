@@ -27,16 +27,20 @@ function passes(source,row,p){
  return n/4294967296<r.probability/100
 }
 
-function spans(source,row,p,possible){
+function spans(source,row,p,asOf){
  const ranges=row.rule[p.phase==='DAY'?'day':'night']
- if(!ranges.length||(possible?!row.rule.probability:!passes(source,row,p)))return []
+ if(!ranges.length||!row.rule.probability)return []
  const point=percent=>p.startMs+Math.ceil((p.endMs-p.startMs)*percent/100)
  const out=[]
  for(const [lo,hi] of ranges){
   const end=point(hi)
   for(let t=point(lo);t<end;){
    const until=Math.min(midnight(t)+day,end)
-   if(qualifies(row,p,t,source.calendar))out.push({startMs:t,endMs:until,row})
+   // A possible future winner can block a promise, but cannot be revealed or drawn.
+   const uncertain=row.rule.probability<100&&t>asOf
+   if(qualifies(row,p,t,source.calendar)&&(uncertain||passes(source,row,p))){
+    out.push({startMs:t,endMs:until,row,uncertain})
+   }
    t=until
   }
  }
@@ -45,7 +49,7 @@ function spans(source,row,p,possible){
 
 // The winning rule can change halfway through a phase or at civil midnight.
 // Compile once per source revision and schedule extension, never per player.
-export function compileActivities(source,windows,possible=false){
+export function compileActivities(source,windows,asOf=Infinity,clock=null){
  const groups=new Map(),result=[]
  for(const row of source.rows){
   if(!row.enabled||row.archived||!row.target||!row.linked)continue
@@ -57,13 +61,14 @@ export function compileActivities(source,windows,possible=false){
   group.sort((a,b)=>b.priority-a.priority||a.id.localeCompare(b.id))
   let last
   for(const p of windows){
-   const hits=group.flatMap(row=>spans(source,row,p,possible))
+   const hits=group.flatMap(row=>spans(source,row,p,asOf))
    if(!hits.length)continue
+   if(clock)for(const hit of hits)if(hit.uncertain)clock.next=Math.min(clock.next,hit.startMs)
    const cuts=[...new Set(hits.flatMap(h=>[h.startMs,h.endMs]))].sort((a,b)=>a-b)
    for(let j=1;j<cuts.length;j++){
     const startMs=cuts[j-1],endMs=cuts[j]
     const hit=hits.find(h=>h.startMs<=startMs&&h.endMs>=endMs)
-    if(!hit)continue
+    if(!hit||hit.uncertain)continue
     if(last?.row===hit.row&&last.endMs===startMs)last.endMs=endMs
     else{
      last={startMs,endMs,cycleNumber:p.cycleNumber,phase:p.phase,row:hit.row}
@@ -80,12 +85,14 @@ export class ActivitySource{
  #loading
  #next=0
  #version
+ #recheck=Infinity
+ #data
  constructor(schedule,read,now=Date.now){
   Object.assign(this,{schedule,read,now})
  }
  async snapshot(){
   const now=this.now()
-  if(now<this.#next&&this.#current?.through===this.schedule.through)return this.#current
+  if(now<this.#next&&this.#current?.through===this.schedule.through&&now<this.#recheck)return this.#current
   if(now<this.#next&&!this.#current)return null
   if(this.#loading)return this.#loading
   this.#loading=this.#refresh().finally(()=>{this.#loading=null})
@@ -93,24 +100,26 @@ export class ActivitySource{
  }
  async #refresh(){
   try{
-   const data=await this.read(proof)
+   // A chance boundary can mature while the DB copy is still fresh.
+   const fresh=this.now()>=this.#next||!this.#data
+   const data=fresh?await this.read(proof):this.#data
    if(!data||data.islandId!==this.schedule.id||!Number.isSafeInteger(data.revision)||
       data.revision<0||typeof data.drawKey!=='string'||!data.drawKey||!Array.isArray(data.rows)||
       !Array.isArray(data.calendar)||data.revision<(this.#version??0))throw Error('source')
    const through=this.schedule.through
    const key=createHash('sha256').update(JSON.stringify(data)).digest('hex')
-   if(this.#current?.key!==key||this.#current.through!==through){
+   if(this.#current?.key!==key||this.#current.through!==through||this.now()>=this.#recheck){
     const windows=this.schedule.windows(this.schedule.firstMs,through)
-    const slots=compileActivities(data,windows)
-    // For the future block every possible higher-priority chance, irrespective
-    // of its secret outcome. Only completed/current starts use actual draws.
-    const forecast=data.rows.some(r=>r.rule.probability<100)?compileActivities(data,windows,true):slots
-    this.#current={through,revision:data.revision,slots,forecast,key}
+    const clock={next:Infinity}
+    const slots=compileActivities(data,windows,this.now(),clock)
+    this.#recheck=clock.next
+    this.#data=data
+    this.#current={through,revision:data.revision,slots,key}
     this.#version=data.revision
    }
-   this.#next=this.now()+15000
+   if(fresh)this.#next=this.now()+15000
   }catch{
-   this.#current=null
+   this.#data=this.#current=null
    this.#next=this.now()+30000
   }
   return this.#current

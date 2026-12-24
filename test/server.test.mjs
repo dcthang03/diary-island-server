@@ -100,7 +100,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'CLOCK-04',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'CLOCK-04AB',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -447,6 +447,19 @@ test('HUD-02 · chỉ Actor vẫy tay, hướng nhìn lấy từ cá thể đíc
 
 test('CLOCK-01A · khách, vào muộn, đồng bộ lại và nối lại dùng chung mốc',async t=>{
  const guest=await until(async()=>(await (await fetch(base+'/presence')).json()).clock)
+ const endpoint=base+'/island-timeline?fromMs='+guest.serverTime+'&toMs='+(guest.serverTime+3600000)
+ const reply=await fetch(endpoint,{headers:{origin}})
+ assert.equal(reply.status,200)
+ assert.equal(reply.headers.get('access-control-allow-origin'),origin)
+ const page=await reply.json()
+ assert.equal(page.available,false)
+ assert.equal(page.phases[0].cycleNumber,guest.light.cycleNumber)
+ assert.deepEqual(page.events,[])
+ assert.equal((await fetch(endpoint+'&islandId=other')).status,403)
+ assert.equal((await fetch(endpoint,{headers:{origin:'https://other.example'}})).status,403)
+ assert.equal((await fetch(endpoint,{method:'POST'})).status,405)
+ assert.equal((await fetch(endpoint+'&toMs=4')).status,400)
+ assert.equal((await fetch(base+'/island-timeline?fromMs=1&toMs=9999999999')).status,400)
  assert.equal(guest.revision,3)
  assert.equal(guest.updatedBy,undefined)
  const cfg=await (await fetch(base+'/clock-config',{headers:{origin:'https://control.rivebase.com'}})).json()
@@ -465,7 +478,7 @@ test('CLOCK-01A · khách, vào muộn, đồng bộ lại và nối lại dùng
   assert.equal(initial.clock.realAnchorAt,guest.realAnchorAt)
   assert.equal(initial.clock.serverTime,initial.time)
   assert.equal(initial.clock.light.windowId,cfg.light.windowId)
-  assert.equal(initial.serverVersion,'CLOCK-04')
+  assert.equal(initial.serverVersion,'CLOCK-04AB')
   assert.equal(initial.clock.light.cycleNumber,guest.light.cycleNumber)
   assert.equal(initial.configVersion,7)
   client.send({op:'sync',clock:{paused:true,revision:10}})
