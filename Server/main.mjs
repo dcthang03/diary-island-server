@@ -48,7 +48,7 @@ const connected=(p,now)=>p&&!p.closed&&p.ws.readyState===1&&p.verified&&p.synced
 const human=m=>m?.controller==='Human'&&m.actor.instanceId===m.instanceId&&m.controlRevision>=(settings?.version??0)
 const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true},human)
 const actions=new ActionRoom(()=>world,()=>settings,()=>{dirty=true})
-const talks=new Talks({world:()=>world,room:()=>npcs,send,human,connected,actions,access:data.npcAccess,project:data.config.project,mark:()=>{dirty=true}})
+const talks=new Talks({light:()=>clock?.schedule.at(Date.now()),world:()=>world,room:()=>npcs,send,human,connected,actions,access:data.npcAccess,project:data.config.project,mark:()=>{dirty=true}})
 let catalogTimer,carRevision=0
 function catalogChanged(){
  refreshNpcs()
@@ -140,10 +140,8 @@ function publish(single=null,full=false){
   if(!p.verified||!p.synced||!p.m||p.deadline<=Date.now())continue
   const own=p.m.actor.id,active=p.m.owner===p&&human(p.m)
   const f={type:'frame',epoch,map:w.map.version,no:++p.no,tick:w.tick,full,own,active,seat:p.control,online:users,people:[],routes:{},tracks:{},time:Date.now()}
-  if(clock.current&&(full||p.clockRevision!==clock.current.revision)){
-   f.clock=clock.snapshot(f.time)
-   p.clockRevision=f.clock.revision
-  }
+  const packet=clock.forPeer(p,f.time,full)
+  if(packet)f.clock=packet
   f.configVersion=configVersion
   // Bổ sung bên cạnh mảng people cũ, tuyệt đối không gửi ID tài khoản hoặc mã thành viên.
   f.instances=instances
@@ -163,7 +161,7 @@ function publish(single=null,full=false){
    f.npcTalk=active&&Object.values(f.npcAccess).some(x=>x.allowed)
    p.sentOffers=p.offers;p.sentActive=active
   }
-  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="ICC-NPC-05";announce()}
+  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="CLOCK-03";announce()}
   p.sentConfig=configVersion
   send(p,f)
   if(full&&active)talks.resume(p)
@@ -514,13 +512,14 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'CLOCK-02',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:2,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'CLOCK-03',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'||req.url==='/clock-config'){
   const origin=req.headers.origin
   if(origin){
-   if(origin!=='https://control.rivebase.com'&&!(bind==='127.0.0.1'&&origins.has(origin)))return end(403)
+   const islandClockRead=req.url==='/clock-config'&&origins.has(origin)
+   if(origin!=='https://control.rivebase.com'&&!islandClockRead&&!(bind==='127.0.0.1'&&origins.has(origin)))return end(403)
    res.setHeader('Access-Control-Allow-Origin',origin)
    res.setHeader('Vary','Origin')
   }

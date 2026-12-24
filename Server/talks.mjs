@@ -124,6 +124,13 @@ export class Talks{
    this.tickets.delete(ticket)
    const {s,task}=entry
    if(task.op!=='close'&&(!this.valid(s)||!this.near(s)||task.op==='say'&&s.inflight?.request!==task.request))return end(403)
+   // The existing NPC ticket already forwards place alongside CLOCK-02 realWorld.
+   // Attach the scene at claim time, never from a client message or civil hour.
+   if(task.place&&(task.op==='open'||task.op==='say')){
+    const phase=this.light?.()?.phase
+    if(phase==='DAY'||phase==='NIGHT')return end(200,{...task,place:{...task.place,
+     islandLight:phase,scenery:phase==='DAY'?'Trên đảo đang sáng':'Trên đảo đang tối'}})
+   }
    return end(200,task)
   }catch{return end(403)}
  }

@@ -1,4 +1,5 @@
 // Thời gian thế giới không điều khiển bộ mô phỏng, phiên đăng nhập hoặc hạn mức.
+import {LightSchedule} from './light-schedule.mjs'
 const dayMs=86400000
 const timezone='Asia/Ho_Chi_Minh'
 const civilDate=new Intl.DateTimeFormat('sv-SE',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'})
@@ -33,10 +34,20 @@ export class IslandClock {
  stopped=false
  constructor(island,read,changed,now=Date.now){
   Object.assign(this,{island,read,changed,now})
+  this.schedule=new LightSchedule(island)
+  this.window=this.schedule.at(now())
  }
  snapshot(serverTime=this.now()){
   if(!this.current)return undefined
-  return {...this.current,serverTime,timezone,localDate:civilDate.format(serverTime),gameTotalMs:islandTime(this.current,serverTime).gameTotalMs}
+  return {...this.current,serverTime,light:this.schedule.at(serverTime),timezone,localDate:civilDate.format(serverTime),gameTotalMs:islandTime(this.current,serverTime).gameTotalMs}
+ }
+ forPeer(peer,ms,full){
+  if(!this.current)return
+  const light=this.schedule.at(ms)
+  if(!full&&peer.clockRevision===this.current.revision&&peer.lightWindow===light?.windowId)return
+  peer.clockRevision=this.current.revision
+  peer.lightWindow=light?.windowId
+  return this.snapshot(ms)
  }
  // Realtime chỉ báo cần đọc lại, không tin cấu hình do client phát lên kênh công khai.
  hint(){
@@ -44,6 +55,9 @@ export class IslandClock {
   this.timer=setTimeout(()=>{this.timer=null;void this.refresh()},Math.max(180,(this.lastRead??0)+2500-this.now()))
  }
  poll(now){
+  if(this.stopped)return
+  const window=this.schedule.at(now)
+  if(window?.windowId!==this.window?.windowId){this.window=window;this.changed()}
   if(now-(this.lastRead??0)>=45000&&!this.busy)void this.refresh()
  }
  async refresh(){
