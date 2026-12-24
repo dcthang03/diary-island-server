@@ -68,7 +68,7 @@ export class Traffic{
   if(a.trip||kind==='leave'||kind==='fail')this.emit(a,kind)
   a.trip=null;a.wait=a.speed=0;a.idle(0)
  }
- request(a,p,{site=null,accept=false,meeting=null,byClick=false}={}){
+ request(a,p,{site=null,accept=false,meeting=null,byClick=false,pace='walk'}={}){
   this.stop(a)
   a.command=++this.sequence;a.rev=0
   const d=dist(a.position,p)
@@ -78,10 +78,7 @@ export class Traffic{
   const plan=this.grid.plan(a.position,p,!site&&!meeting)
   if(!plan||!this.grid.clear(a.position,plan.path[0])){this.stop(a,'fail');return false}
   if(dist(a.position,plan.goal)<(meeting ? .04 : ARRIVAL_TOLERANCE)){this.emit(a,'arrive');return true}
-  // Lệnh gặp đã được cả hai đồng ý, kể cả đoạn đi bộ ngắn dưới 3 m.
-  // Trên PC, khoảng cách từ chân tới điểm bấm quyết định kiểu di chuyển, kể cả khi phải đi vòng.
-  const distance=byClick?d:Math.max(d,dist(a.position,plan.goal),plan.length)
-  const run=meeting?meeting==='run':groundPace(distance)==='run'
+  const run=!meeting&&pace==='run'
   a.trip={path:plan.path.slice(),goal:plan.goal,site,meeting,run,pending:run&&!accept&&!byClick,start:this.tick,stuck:false,
    avoidUntil:0,retry:0,queue:0}
   this.emit(a,a.trip.pending?'preview':'confirm')

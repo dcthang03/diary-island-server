@@ -34,7 +34,7 @@ before(async () => {
     silent:true, windowsHide:true,
     execArgv:['--import',new URL('./fixtures/transport.mjs',import.meta.url).href],
     env:{
-      ...process.env, PORT:String(port), RENDER:'false', ALLOWED_ORIGINS:origin,
+      ...process.env, ISLAND_CHAT_KEY:randomUUID().replaceAll('-','').repeat(2), PORT:String(port), RENDER:'false', ALLOWED_ORIGINS:origin,
       SUPABASE_URL:'https://fixture.supabase.co', SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture',
       TEST_USERS:JSON.stringify(users), MP_ALLOWED_USER_IDS:Object.entries(users)
         .filter(([key]) => key !== 'outside').map(([,id]) => id).join(',')
@@ -100,7 +100,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2})
+    assert.deepEqual(await health.json(),{ready:true,version:'HUD-03',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2,pace:1})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -141,12 +141,12 @@ test('two clients sync a route, reject duplicate commands and transfer control',
   assert.equal((await a.next('reject')).reason,'format')
   a.events.splice(a.events.findIndex(e=>e.type==='reject'),1)
   const point = a.command('point',{goal:[start+15,actor(a)[5]]})
-  await until(() => actor(b)[12] === 'run')
-  const route=c=>c.events.find(e=>e.type==='frame'&&e.routes[id]&&e.people.some(row=>row[0]===id&&row[12]==='run'))
+  await until(() => actor(b)[12] === 'walk')
+  const route=c=>c.events.find(e=>e.type==='frame'&&e.routes[id]&&e.people.some(row=>row[0]===id&&row[12]==='walk'))
   assert.deepEqual(route(a).routes[id],route(b).routes[id])
   a.send(point)
   assert.equal((await a.next('reject')).reason,'order')
-  await until(() => actor(b)[12] === 'run' && actor(b)[4] > start)
+  await until(() => actor(b)[12] === 'walk' && actor(b)[4] > start)
   a.command('cancel',{cmd:actor(a)[10],rev:actor(a)[11]})
   await until(() => actor(b)[12] === 'idle')
   b.command('wall',{house:'p1'})
@@ -201,7 +201,7 @@ test('NPC-4I · quay hướng qua WS, giữ đường chạy, giới hạn ghế
  a.send(dup)
  await until(()=>a.events.some(e=>e.type==='faceResult'&&e.reason==='order'))
  assert.equal(row(b)[6],4)
- a.command('pointNow',{goal:[x+16,y]})
+ a.command('pointNow',{goal:[x+16,y],pace:'run'})
  await until(()=>row(a)[12]==='run')
  const command=row(a)[10]
  await delay(140)
@@ -267,7 +267,7 @@ test('NPC-4J · chạy, từ chối lệnh giả, dừng đúng lượt, trở v
   await until(()=>a.events.some(e=>e.type==='actionResult'&&e.seq===seq&&e.reason===reason))
  }
  const [x,y]=row().slice(4,6)
- a.command('pointNow',{goal:[x+16,y]})
+ a.command('pointNow',{goal:[x+16,y],pace:'run'})
  await until(()=>row()[12]==='run')
  await command('actionStart',{...option(a,'wave'),duration:100,playbackSpeed:5},'format')
  await command('actionStart',{...option(a,'wave'),catalog:'old'},'stale')
@@ -279,7 +279,7 @@ test('NPC-4J · chạy, từ chối lệnh giả, dừng đúng lượt, trở v
  const foot=row().slice(4,6)
  await delay(250)
  assert.deepEqual(row().slice(4,6),foot)
- a.command('pointNow',{goal:[x+16,y]})
+ a.command('pointNow',{goal:[x+16,y],pace:'run'})
  await until(()=>row()[12]==='run'&&!lastActions(a)[id])
  a.command('actionStart',option(a,'dance'))
  const second=await until(()=>lastActions(a)[id])
@@ -307,6 +307,15 @@ test('NPC-4I · đồng ý gặp và trò chuyện khóa hướng, kết thúc c
  b.command('answer',{meeting:invite.meeting,accept:true})
  const chat=await phase(a,'chat')
  assert.equal(chat.meeting,(await phase(b,'chat')).meeting)
+ for(const [sender,recipient] of [[a,b],[b,a]]){
+  const payment={request:randomUUID(),amount:'0.25000000',meeting:chat.meeting}
+  sender.command('payment',{...payment,meeting:randomUUID()})
+  await until(()=>sender.events.some(e=>e.event==='payment'&&e.status==='chat_closed'))
+  sender.command('payment',payment)
+  await until(()=>recipient.events.some(e=>e.event==='credit'&&e.amount===payment.amount))
+  assert.ok(sender.events.some(e=>e.event==='payment'&&e.status==='sent'&&e.request===payment.request))
+  assert.ok(sender.events.every(e=>e.type==='social'||!JSON.stringify(e).includes(payment.amount)))
+ }
  a.command('actionStart',option(a,'dance'))
  assert.equal((await a.next('actionResult')).reason,'readonly')
  const row=()=>a.frame.people.find(r=>r[0]===a.frame.own)
@@ -317,12 +326,15 @@ test('NPC-4I · đồng ý gặp và trò chuyện khóa hướng, kết thúc c
  assert.deepEqual(row().slice(4,7),pos)
  b.command('endChat',{meeting:chat.meeting})
  await until(()=>a.events.find(f=>f.event==='closed'))
+ const expired=randomUUID()
+ a.command('payment',{meeting:chat.meeting,request:expired,amount:'0.01000000'})
+ await until(()=>a.events.some(f=>f.event==='payment'&&f.request===expired&&f.status==='chat_closed'))
  const n=a.frame.no
  a.command('face',{goal})
  await until(()=>a.frame.no>n&&row()[6]!==pos[2])
  a.command('door',{house:'port'})
  await a.next('ok')
- assert(['walk','run'].includes(row()[12]))
+ assert.equal(row()[12],'walk')
  for(const c of [a,b]){c.send({op:'logout'});await once(c.ws,'close')}
 })
 
@@ -461,10 +473,48 @@ test('HUD-02B · lệnh gần đi ngay, lệnh trùng chân dừng, lệnh xa kh
  client.command('pointNow',{goal:row().slice(4,6)})
  await until(()=>row()[12]==='idle')
  client.command('pointNow',{goal:[x+17,y]})
+ await until(()=>row()[12]==='walk')
+ client.command('pointNow',{goal:[x+8,y],pace:'run'})
  await until(()=>row()[12]==='run')
  assert.ok(client.events.every(e=>e.type!=='frame'||!e.people.some(r=>r[0]===e.own&&r[12]==='preview')))
  client.command('cancel',{cmd:row()[10],rev:row()[11]})
  await until(()=>row()[12]==='idle')
  client.send({op:'logout'})
  await once(client.ws,'close')
+})
+
+test('HUD-03 · one run to a free slot, no greeting, walk on next order and stop on scene change',async t=>{
+ const a=await join(t,'A',desktop),b=await join(t,'B',desktop),id=a.frame.own
+ const row=c=>c.frame.people.find(r=>r[0]===id)
+ const target=b.frame.own
+ await until(()=>a.frame.instances[target])
+ const run={pace:'run',target,targetInstance:a.frame.instances[target].instanceId}
+ const rejected=async fields=>{
+  const {seq}=a.command('pointNow',fields)
+  await until(()=>a.events.some(f=>f.type==='reject'&&f.seq===seq))
+ }
+ await rejected({...run,targetInstance:'stale'})
+ await rejected({...run,target:id,targetInstance:a.frame.instances[id].instanceId})
+ await rejected({...run,goal:[1,2]})
+ await rejected({pace:'fast',goal:[1,2]})
+ await rejected({pace:'run',goal:[999,0]})
+ await rejected({pace:'run',goal:[1,2],start:[0,0]})
+ const [x,y]=row(a).slice(4,6)
+ a.command('pointNow',{goal:[x+18,y]})
+ await until(()=>row(a)[12]==='walk'&&row(a)[4]>x+0.6)
+ a.command('pointNow',run)
+ await until(()=>row(a)[12]==='run'&&row(b)[12]==='run')
+ const frame=b.events.findLast(e=>e.routes?.[id])
+ const dest=frame.routes[id].at(-1)
+ const peer=b.frame.people.find(r=>r[0]===target)
+ assert.ok(Math.hypot(dest[0]-peer[4],dest[1]-peer[5])>=.7)
+ assert.ok(!b.events.some(e=>e.type==='social'&&e.event==='meeting'))
+ a.command('pointNow',{goal:[x+17,y]})
+ await until(()=>row(b)[12]==='walk')
+ a.command('pointNow',{goal:[x+12,y],pace:'run'})
+ await until(()=>row(b)[12]==='run')
+ a.command('scene',{outdoors:false})
+ await until(()=>row(b)[12]==='idle')
+ await rejected(run)
+ await logout(a,b)
 })

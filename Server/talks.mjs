@@ -179,7 +179,7 @@ export class Talks{
    const w=this.world()
    if(!this.near(chat)){
     const goal=nearby(w,m.actor,n.actor,chat.settings.distance)
-    if(!goal||!w.request(m.actor,goal,{meeting:'run',accept:true}))return fail('Không có đường đến gần NPC.')
+    if(!goal||!w.request(m.actor,goal,{meeting:'walk',accept:true}))return fail('Không có đường đến gần NPC.')
    }else w.stop(m.actor)
    if(!n.users)n.beforeTalk=n.actor.direction
    n.users=(n.users||0)+1
@@ -242,7 +242,7 @@ export class Talks{
    if(s.suspended&&now<s.suspended)continue
    if(!this.valid(s)){this.end(m,'Phiên điều khiển đã thay đổi.');continue}
    if(s.phase==='APPROACHING'){
-    if(now-s.last>90000){this.end(m,'Không thể tới gần NPC.');continue}
+    if(now-s.last>600000){this.end(m,'Không thể tới gần NPC.');continue}
     if(!m.actor.trip){
      if(!this.near(s))this.end(m,'Chưa đến được vị trí hội thoại.')
      else void this.accept(s)

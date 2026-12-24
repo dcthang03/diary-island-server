@@ -2,6 +2,9 @@ import {Positions} from './positions.mjs'
 import {Talks} from './talks.mjs'
 import {NpcRoom,handleNpc} from './npcs.mjs'
 import {ActionRoom} from './actions.mjs'
+import {tagMessage} from './messages.mjs'
+import {chatPayments,transfer} from './wallet.mjs'
+import {nearby} from './rendezvous.mjs'
 import {face} from './facing.mjs'
 import {clientAnimation,simulationClip,setCharacter} from './car.mjs'
 import http from 'node:http'
@@ -32,7 +35,7 @@ const round=x=>Math.round(x*1e5)/1e5
 function send(p,obj){
  if(p.ws.readyState!==1)return
  if(p.ws.bufferedAmount>512*1024){p.ws.terminate();return}
- const payload=JSON.stringify(obj)
+ const payload=JSON.stringify(tagMessage(obj))
  p.lastOutput=Date.now()
  p.ws.send(payload)
 }
@@ -151,7 +154,7 @@ function publish(single=null,full=false){
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
   if(p.social&&active)f.contacts=contacts
   actions.frame(p,f)
-  if(full){f.hud=2;f.face=true;f.npcTalk=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="NPC-4J";announce()}
+  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.npcTalk=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="HUD-03";announce()}
   p.sentConfig=configVersion
   send(p,f)
   if(full&&active)talks.resume(p)
@@ -198,7 +201,7 @@ function take(p){
  if(old||!m.chat?.suspended)talks.end(m)
  actions.clear(m)
  meetings.leave(m,'Phiên điều khiển đã thay đổi.')
- if(old&&old!==p){old.control=randomUUID();send(old,{type:'watch'})}
+ if(old&&old!==p){world.stop(m.actor);old.control=randomUUID();send(old,{type:'watch'})}
  m.owner=p;m.until=0;p.control=randomUUID()
  dirty=true
 }
@@ -211,6 +214,7 @@ function attach(p,u,revision){
  if([...npcs.rows.values()].some(n=>n.instanceId===u.instanceId))throw Error('member')
  if(m&&(m.cid!==characterKey(u)||m.actor.appearanceId!==u.model)){
   actions.clear(m)
+  world.stop(m.actor)
   meetings.leave(m,'Nhân vật đã thay đổi.')
  }
  if(!m){
@@ -365,6 +369,7 @@ function receive(p,b){
   p.pointer=b.pointer===true
   p.outdoors=p.social&&b.outdoors===true
   p.actions=p.social&&b.actions===1
+  if(p.m.owner===p&&!p.outdoors&&p.m.actor.trip?.run)world.stop(p.m.actor)
   if(p.m.owner===p&&(!p.outdoors||!p.actions))actions.clear(p.m)
   p.map=b.map;p.synced=true
   startWatching()
@@ -392,6 +397,7 @@ function receive(p,b){
  p.seq=b.seq
  if(b.op==='carSwitch'||a.npc||a===world.captain||members.get(m.id)!==m||a.instanceId!==m.instanceId||m.uid!==p.uid)return reject('readonly')
  if(b.op==='npcTalk')return talks.command(p,b)
+ if(b.pace==='run'&&m.chat)return reject('busy')
  if(m.chat&&m.owner===p){
   if(['point','pointNow','door'].includes(b.op)||b.op==='scene'&&!b.outdoors)talks.end(m)
   else if(action||b.op==='face'||social&&b.op!=='scene')return reject('busy')
@@ -413,10 +419,11 @@ function receive(p,b){
  }
  if(social){
   if(!p.social||m.owner!==p||Object.keys(b).some(k=>!['op','epoch','map','id','seq','seat',...socialFields[b.op]].includes(k)))return reject('format')
-  if(b.op==='scene'&&b.outdoors===false)actions.clear(m)
+  if(b.op==='scene'&&b.outdoors===false){actions.clear(m);if(a.trip?.run)world.stop(a)}
+  if(b.op==='payment')return void transfer(meetings,p,b,data.config.project,data.island)
   return meetings.command(p,b,now)
  }
- const fields={wall:['house'],take:[],point:['goal'],pointNow:['goal'],door:['house'],confirm:['cmd','rev'],cancel:['cmd','rev']}
+ const fields={wall:['house'],take:[],point:['goal'],pointNow:['goal','pace','target','targetInstance'],door:['house'],confirm:['cmd','rev'],cancel:['cmd','rev']}
  if(!Object.hasOwn(fields,b.op)||Object.keys(b).some(k=>!['op','epoch','map','id','seq','seat',...fields[b.op]].includes(k)))return reject('format')
  if(b.op==='wall'){
   const site=world.map.list.find(e=>e.parcel.parcelId===b.house)
@@ -440,8 +447,21 @@ function receive(p,b){
  if(m.action&&!m.action.interruptible)return reject('locked')
  let ok=false
  if(b.op==='point'||b.op==='pointNow'){
-  if(!Array.isArray(b.goal)||b.goal.length!==2||!b.goal.every(x=>Number.isFinite(x)&&Math.abs(x)<384))return reject('point')
-  ok=world.request(a,b.goal,{byClick:true})
+  if(b.pace!==undefined&&!['walk','run'].includes(b.pace))return reject('format')
+  const run=b.pace==='run'
+  if(run&&(!p.social||!p.outdoors||!p.pointer||m.switching||m.meeting||m.chat))return reject('readonly')
+  let goal=b.goal
+  if(b.target!==undefined||b.targetInstance!==undefined){
+   if(!run||goal!==undefined||typeof b.targetInstance!=='string')return reject('format')
+   const target=world.people.find(other=>other!==a&&other.id===b.target&&other.instanceId===b.targetInstance)
+   if(!target)return reject('point')
+   // Resolve one free destination. No meeting, target tracking or NPC interaction.
+   goal=nearby(world,a,target)
+   if(!goal)return reject('route')
+  }
+  if(!Array.isArray(goal)||goal.length!==2||!goal.every(x=>Number.isFinite(x)&&Math.abs(x)<384))return reject('point')
+  if(run&&!world.nav.walkable(goal))return reject('point')
+  ok=world.request(a,goal,{byClick:true,pace:b.pace})
  }else if(b.op==='door'){
   const site=p.pointer&&b.house==='port'?'port':world.map.list.find(e=>e.parcel.parcelId===b.house)
   if(!site)return reject('door')
@@ -479,7 +499,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'NPC-4J',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2})
+  return end(ok?200:503,{ready:ok,version:'HUD-03',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'||req.url==='/clock-config'){
@@ -610,6 +630,6 @@ process.once('SIGTERM',shutdown)
 process.once('SIGINT',shutdown)
 server.on('error',()=>{console.error('Server could not listen');process.exit(1)})
 server.listen(port,bind,()=>{
- console.log('Diary Island Server NPC-4J listening on port',port)
+ console.log('Diary Island Server HUD-03 listening on port',port)
  reload()
 })

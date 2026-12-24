@@ -11,7 +11,7 @@ export function validateClock(row,island){
    !(lightingMode==='AUTO'&&lightingOverride===null||lightingMode==='MANUAL'&&presets.includes(lightingOverride))||
    !Array.isArray(starts)||starts.length!==4||!starts.every((n,i)=>integer(n,0,1439)&&(!i||n>starts[i-1]))||
    !integer(transitionDuration,0,30)||!integer(revision,1)||!integer(updatedAt,1))throw Error('island-clock')
- return {islandId,realAnchorAt,gameAnchorMs,realHoursPerGameDay,paused,lightingMode,lightingOverride,
+ return {islandId,realAnchorAt,gameAnchorMs,realHoursPerGameDay,paused,lightingMode:"AUTO",lightingOverride:null,
    starts:[...starts],transitionDuration,revision,updatedAt}
 }
 
@@ -21,7 +21,7 @@ export function islandTime(c,serverTime){
  const minuteOfDay=Math.floor(gameTotalMs%dayMs/60000)
  const index=c.starts.findLastIndex(start=>start<=minuteOfDay)
  return {gameTotalMs,multiplier,day:1+Math.floor(gameTotalMs/dayMs),hour:Math.floor(minuteOfDay/60),
-  minute:minuteOfDay%60,second:Math.floor(gameTotalMs/1000)%60,light:c.lightingOverride??presets.at(index)}
+  minute:minuteOfDay%60,second:Math.floor(gameTotalMs/1000)%60,light:presets.at(index)}
 }
 
 export class IslandClock {

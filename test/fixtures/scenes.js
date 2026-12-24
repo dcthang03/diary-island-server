@@ -16,6 +16,14 @@ const field=(x,y)=>deck(x,y)
 const dock=i=>field(-103+(i%11)*19,-106+Math.floor(i/11)*11)
 const approach=(s,i=9)=>{const [d,e]=entries[i].road.segments[0].path;return plus(d,unit(minus(e,d)),s)}
 export class Scene extends Traffic{
+ // Replay the NPC-4E2 reference clips at their original speeds. Gameplay
+ // clicks and HUD-03 tests use the real default in Traffic.request.
+ request(a,p,options={}){
+  if(options.byClick||options.pace)return super.request(a,p,options)
+  const route=this.grid.plan(a.position,p,!options.site)
+  const long=route&&Math.max(dist(a.position,p),dist(a.position,route.goal),route.length)>12+1e-8
+  return super.request(a,p,{...options,pace:long?'run':'walk'})
+ }
  constructor(engine,nav,epoch,mode,count){
   super(nav,epoch)
   this.engine=engine;this.mode=mode;this.count=count

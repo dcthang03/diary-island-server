@@ -24,10 +24,11 @@ test('HUD-02 · tự chuyển đúng phiên sang invite tại 12 m sau khi tính
  ask()
  const s=a.meeting
  assert.equal(s.phase,'approach')
- assert.equal(a.actor.trip.meeting,'run')
+ assert.equal(a.actor.trip.meeting,'walk')
  const goal=a.actor.trip.goal
  b.actor.position=[35,0];room.step(now+100)
  assert.notDeepEqual(a.actor.trip.goal,goal)
+ assert.equal(a.actor.trip.meeting,'walk')
  a.actor.position=[22.99,0];room.step(now+200)
  assert.equal(greetings().length,0)
  a.actor.position=[23,0];room.step(now+300)

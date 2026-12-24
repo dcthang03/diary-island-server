@@ -10,8 +10,7 @@ export const pedestrian=Object.freeze({
  costs:[Infinity,Infinity,1,1.14,1.08,1]
 })
 export const EPS=1e-8
-// Chọn tốc độ theo khoảng cách từ chân tới điểm bấm, không theo độ dài đường vòng.
+// Pace belongs to one explicit order, never to the route length.
 export function groundPace(distance){
- if(distance<ARRIVAL_TOLERANCE)return 'idle'
- return distance<=CHARACTER_DIRECT_MOVE_RADIUS+EPS?'walk':'run'
+ return distance<ARRIVAL_TOLERANCE?'idle':'walk'
 }

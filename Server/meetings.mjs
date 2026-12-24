@@ -5,7 +5,7 @@ import {nearby,seatPair,face,suitable} from './rendezvous.mjs'
 export const socialFields={
  scene:['outdoors'], approach:['target','ticket','autoGreet'], greet:['target','ticket','autoGreet'],
  answer:['meeting','accept'], cancelMeet:['meeting'],
- say:['meeting','mid','text'], endChat:['meeting']
+ payment:['meeting','request','amount'],say:['meeting','mid','text'], endChat:['meeting']
 }
 // Chỉ lấy danh tính đã xác minh. Với 4D, chính thực thể hiện hành giới hạn vòng đời.
 export function characterKey(u){return u.cid??u.character_id??null}
@@ -135,8 +135,8 @@ export class Meetings{
     if(now-(a.lastApproach||0)<1200)return fail('Hãy chờ một chút.')
     a.lastApproach=now
     const goal=nearby(w,a.actor,b.actor)
-    if(!goal||!w.request(a.actor,goal,{meeting:'run',accept:true})){this.mark();return fail(noSpace)}
-    const trip=this.open(a,b,'approach',120000)
+    if(!goal||!w.request(a.actor,goal,{meeting:'walk',accept:true})){this.mark();return fail(noSpace)}
+    const trip=this.open(a,b,'approach',600000)
     trip.autoGreet=v.autoGreet===true
     trip.aim=[...b.actor.position]
     return
@@ -160,7 +160,7 @@ export class Meetings{
    if(!v.accept)return this.close(s,'',true)
    if(between(s.a,s.b)>12)return this.close(s,far)
    w.stop(s.a.actor);w.stop(s.b.actor)
-   s.phase='walk';s.id=randomUUID();s.until=now+12000;s.plans=0
+   s.phase='walk';s.id=randomUUID();s.until=now+45000;s.plans=0
    this.notify(s)
    return this.walk(s,now)
   }
@@ -209,7 +209,7 @@ export class Meetings{
     if(!s.autoGreet&&s.retries>=2){this.close(s,'Người chơi đã di chuyển.');continue}
     if(now<s.nextAim)continue
     const goal=nearby(w,a.actor,b.actor)
-    if(!goal||!w.request(a.actor,goal,{meeting:'run',accept:true})){this.close(s,noSpace);continue}
+    if(!goal||!w.request(a.actor,goal,{meeting:'walk',accept:true})){this.close(s,noSpace);continue}
     s.retries++;s.nextAim=now+1500;s.aim=[...b.actor.position];this.mark()
    }else if(!a.actor.trip)this.close(s,between(a,b)>12?noSpace:'')
    else if(a.actor.wait>135)this.close(s,noSpace)

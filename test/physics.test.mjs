@@ -13,15 +13,15 @@ const map=build(prepare(demo))
 const engine={banks,homeBank:banks.get('NPC_001'),bind(){}}
 const create=mode=>new Scene(engine,map.nav,1,mode,20)
 
-test('HUD-02B · giữ lưới, dung sai đến nơi và ngưỡng đi bộ theo điểm bấm',()=>{
+test('HUD-02B · giữ lưới, dung sai đến nơi và đi bộ ở mọi khoảng cách',()=>{
   assert.equal(map.grid.keys.length,103600)
   assert.deepEqual(map.signature,signature)
   const w=create('meet'),a=w.people[0]
-  for(const d of [0,.1,.5,2.99,3,3.01,12,12.01]){
+  for(const d of [0,.1,.3,.5,2.99,3,3.01,12,12.01,26]){
     const direction=a.direction
     assert.ok(w.request(a,plus(a.position,[1,0],d),{byClick:true}))
     assert.equal(a.trip?.pending??false,false)
-    assert.equal(a.trip?a.trip.run?'run':'walk':'idle',d<.18?'idle':d<=12?'walk':'run')
+    assert.equal(a.trip?a.trip.run?'run':'walk':'idle',d<.18?'idle':'walk')
     if(d<.18)assert.equal(a.direction,direction)
   }
 })

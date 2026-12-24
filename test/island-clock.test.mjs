@@ -27,7 +27,9 @@ test('Khởi động lại sau 10 năm, mất Supabase, sự kiện cũ và cấ
  assert.equal(islandTime(b.current,now).day,14601)
  data={...base,revision:2,paused:true,lightingMode:'MANUAL',lightingOverride:'moon'}
  await b.refresh()
- assert.equal(islandTime(b.current,now).light,'moon')
+ assert.equal(islandTime(b.current,now).light,'sun')
+ assert.equal(b.snapshot().lightingMode,'AUTO')
+ assert.equal(b.snapshot().lightingOverride,null)
  assert.equal(b.snapshot().gameTotalMs,base.gameAnchorMs)
  for(data of [null,base,{...base,islandId:'other',revision:3},{...base,starts:[1,1,2,3],revision:3}]){
   await b.refresh()
