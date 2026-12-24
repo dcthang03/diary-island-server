@@ -58,6 +58,7 @@ globalThis.fetch = async (uri, options) => {
       const v=JSON.parse(options.body)
       if(new Headers(options.headers).get('x-island-chat')!==process.env.ISLAND_CHAT_KEY||
         v.p_member!==membership||v.p_peer!==(name==='A'?'member-B':'member-A')||v.p_channel!=='chat')return reply({},403)
+      if(v.p_amount==='3.00000000')return reply({status:'limit_exceeded'})
       return reply({status:'sent',repeat:false})
     }
     case 'GET /auth/v1/user': return reply({id})

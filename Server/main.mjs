@@ -154,7 +154,7 @@ function publish(single=null,full=false){
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
   if(p.social&&active)f.contacts=contacts
   actions.frame(p,f)
-  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.npcTalk=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="HUD-03";announce()}
+  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.npcTalk=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="FIN-01";announce()}
   p.sentConfig=configVersion
   send(p,f)
   if(full&&active)talks.resume(p)
@@ -499,7 +499,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'HUD-03',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'FIN-01',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'||req.url==='/clock-config'){
@@ -630,6 +630,6 @@ process.once('SIGTERM',shutdown)
 process.once('SIGINT',shutdown)
 server.on('error',()=>{console.error('Server could not listen');process.exit(1)})
 server.listen(port,bind,()=>{
- console.log('Diary Island Server HUD-03 listening on port',port)
+ console.log('Diary Island Server FIN-01 listening on port',port)
  reload()
 })

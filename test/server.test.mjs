@@ -100,7 +100,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'HUD-03',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2,pace:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'FIN-01',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2,pace:1})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -311,6 +311,12 @@ test('NPC-4I · đồng ý gặp và trò chuyện khóa hướng, kết thúc c
   const payment={request:randomUUID(),amount:'0.25000000',meeting:chat.meeting}
   sender.command('payment',{...payment,meeting:randomUUID()})
   await until(()=>sender.events.some(e=>e.event==='payment'&&e.status==='chat_closed'))
+  for(const [amount,status] of [['0.00999999','invalid_amount'],['3.00000000','limit_exceeded']]){
+   const request=randomUUID()
+   sender.command('payment',{...payment,request,amount})
+   await until(()=>sender.events.some(e=>e.event==='payment'&&e.request===request&&e.status===status))
+   assert.ok(!recipient.events.some(e=>e.event==='credit'&&e.amount===amount))
+  }
   sender.command('payment',payment)
   await until(()=>recipient.events.some(e=>e.event==='credit'&&e.amount===payment.amount))
   assert.ok(sender.events.some(e=>e.event==='payment'&&e.status==='sent'&&e.request===payment.request))

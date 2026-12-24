@@ -15,6 +15,7 @@ export async function transfer(room,p,v,project,island){
     ![s.a,s.b].includes(a)||s.a.meeting!==s||s.b.meeting!==s||s.a.uid===s.b.uid||
     !room.valid(s.a,s.from)||!room.valid(s.b,s.to))return reply('chat_closed')
  const b=a===s.a?s.b:s.a
+ if(BigInt(v.amount.replace('.',''))<1000000n)return reply('invalid_amount')
  if(a.payment)return reply('unknown')
  a.payment=v.request
  try{
@@ -27,7 +28,7 @@ export async function transfer(room,p,v,project,island){
   })
   if(!response.ok)return reply('unknown')
   const result=await response.json()
-  if(!['sent','invalid_recipient','insufficient'].includes(result.status))return reply('unknown')
+  if(!['sent','invalid_recipient','insufficient','wallet_locked','limit_exceeded','chat_closed'].includes(result.status))return reply('unknown')
   reply(result.status)
   if(result.status==='sent'&&!result.repeat&&b.meeting===s&&room.valid(b,b===s.b?s.to:s.from))
    room.tell(b,'credit',{meeting:s.id,amount:v.amount})

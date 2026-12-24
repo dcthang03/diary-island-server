@@ -27,7 +27,7 @@ const messages={
  "npc_daily": "NPC đã đạt giới hạn request/ngày.",
  "connection_daily": "Kết nối ICC đã đạt giới hạn request/ngày.",
  "pricing": "Model chưa có đơn giá hợp lệ hoặc đang tắt trong ICC.",
- "per_call": "Dự phòng vượt trần USD mỗi lượt của kết nối ICC.",
+ "per_call": "Dự phòng vượt trần chi phí mỗi lượt của kết nối ICC.",
  "npc_budget": "Ngân sách ICC của NPC không đủ cho lượt mới.",
  "connection_budget": "Ngân sách kết nối ICC không đủ cho lượt mới.",
  "openai_quota": "OpenAI báo hết quota của dự án hoặc tài khoản.",
