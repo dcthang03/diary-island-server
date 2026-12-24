@@ -27,7 +27,7 @@ export class Meetings{
  }
  available(m){
   const p=m?.owner
-  return !!(!m?.action&&!m?.chat&&!m?.switching&&m?.controller==='Human'&&this.human(m)&&!!p&&p.uid===m.uid&&!!m.ticket&&p.social&&p.outdoors&&p.m===m&&this.connected(p,Date.now())&&
+  return !!(m?.actor?.spiritBand?.interactions!==false&&!m?.action&&!m?.chat&&!m?.switching&&m?.controller==='Human'&&this.human(m)&&!!p&&p.uid===m.uid&&!!m.ticket&&p.social&&p.outdoors&&p.m===m&&this.connected(p,Date.now())&&
    p.map===this.getWorld().map.version&&this.members.get(m.id)===m)
  }
  state(m){
@@ -132,6 +132,7 @@ export class Meetings{
    if(near&&v.op==='approach'&&!v.autoGreet)return fail('Đã ở gần. Hãy chọn Xin chào.')
    if(!this.canInvite(a,b,now,near))return fail(wait)
    if(!near){
+    if(a.actor.spiritBand?.walking===false)return fail(far)
     if(now-(a.lastApproach||0)<1200)return fail('Hãy chờ một chút.')
     a.lastApproach=now
     const goal=nearby(w,a.actor,b.actor)
@@ -170,10 +171,11 @@ export class Meetings{
   const w=this.getWorld(),a=s.a.actor,b=s.b.actor
   if(!a.trip&&!b.trip&&suitable(w,a,b)){
    face(w,a,b);face(w,b,a)
-   s.phase='chat';s.until=Infinity
+   s.phase='chat';s.until=Infinity;s.chatStart=now
    this.notify(s)
    return
   }
+  if(a.spiritBand?.walking===false||b.spiritBand?.walking===false)return this.close(s)
   if(s.plans>=3||now<s.nextPlan)return
   if((a.trip||b.trip)&&a.wait<25&&b.wait<25)return
   const points=seatPair(w,a,b,s.plans++)

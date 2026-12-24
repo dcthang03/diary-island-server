@@ -100,7 +100,7 @@ export class ActionRoom{
   const live=this.settings()
   const snapshot=live.personal.get(m.id)??live.current??{rules:new Map()}
   const {animationPlaybackSpeed}=resolveAction(m.actor,snapshot,m.id,row.animationKey)
-  return positive(animationPlaybackSpeed)?animationPlaybackSpeed:row.animationPlaybackSpeed
+  return (positive(animationPlaybackSpeed)?animationPlaybackSpeed:row.animationPlaybackSpeed)*(m.actor.spiritBand?.playback??1)
  }
  settingsChanged(now){
   this.step(now)

@@ -64,6 +64,15 @@ export function resolveAction(actor,snapshot,id,activity){
   return {movementSpeed,animationPlaybackSpeed:playback,scale,clip}
 }
 
+export function applySpirit(actor,band){
+  actor.spiritBand=band
+  if(!actor.baseMotion)return
+  const m=actor.baseMotion
+  actor.motion=band?{...m,walkSpeed:m.walkSpeed*band.speed,runSpeed:m.runSpeed*band.speed}:m
+  actor.animationFps={...actor.baseFps}
+  if(band)for(const key of activities)actor.animationFps[key]=(actor.baseFps[key]??actor.atlas.fps)*band.playback
+}
+
 export function configure(actor,snapshot,id){
   const base=banks.get(actor.appearanceId)?.atlas.motion??captainMotion
   const motion={...base},fps={}
@@ -77,8 +86,9 @@ export function configure(actor,snapshot,id){
     }else if(animationPlaybackSpeed!==undefined)fps[activity]=actor.atlas.fps*animationPlaybackSpeed
   }
   if(actor.car)motion.characterId=actor.car.characterId
-  actor.motion=motion
-  actor.animationFps=fps
+  actor.baseMotion=motion
+  actor.baseFps=fps
+  applySpirit(actor,actor.spiritBand)
   actor.configVersion=snapshot.version
 }
 

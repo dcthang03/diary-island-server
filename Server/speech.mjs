@@ -37,6 +37,7 @@ export class Speech{
   if(recent.length>=5)return fail('Chưa gửi. Tối đa 5 tin trong 5 giây.')
   this.rates.set(m.uid,[...recent,now])
   this.deliver(s,m,text,false,cmd.mid)
+  this.room.spirit?.effect(m,'resident',s.id,(now-(s.chatStart??now))/1000)
  }
  deliver(s,m,text,final,mid){
   const {actor}=m

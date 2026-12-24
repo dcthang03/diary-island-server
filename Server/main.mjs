@@ -1,3 +1,4 @@
+import {SpiritRoom} from './spirits.mjs'
 import {Positions} from './positions.mjs'
 import {Talks} from './talks.mjs'
 import {NpcRoom,handleNpc} from './npcs.mjs'
@@ -50,7 +51,9 @@ const connected=(p,now)=>p&&!p.closed&&p.ws.readyState===1&&p.verified&&p.synced
 const human=m=>m?.controller==='Human'&&m.actor.instanceId===m.instanceId&&m.controlRevision>=(settings?.version??0)
 const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true},human)
 const actions=new ActionRoom(()=>world,()=>settings,()=>{dirty=true})
-const talks=new Talks({light:()=>clock?.schedule.at(Date.now()),world:()=>world,room:()=>npcs,send,human,connected,actions,access:data.npcAccess,project:data.config.project,mark:()=>{dirty=true}})
+const spirit=new SpiritRoom({world:()=>world,members,human,connected,actions,send,sync:data.spirit,mark:()=>{dirty=true}})
+meetings.spirit=spirit
+const talks=new Talks({spirit,light:()=>clock?.schedule.at(Date.now()),world:()=>world,room:()=>npcs,send,human,connected,actions,access:data.npcAccess,project:data.config.project,mark:()=>{dirty=true}})
 let catalogTimer,carRevision=0
 function catalogChanged(){
  refreshNpcs()
@@ -163,7 +166,7 @@ function publish(single=null,full=false){
    f.npcTalk=active&&Object.values(f.npcAccess).some(x=>x.allowed)
    p.sentOffers=p.offers;p.sentActive=active
   }
-  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="PORT-01";announce()}
+  if(full){f.spirit=1;f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="PORT-01";announce()}
   p.sentConfig=configVersion
   send(p,f)
   if(full&&active)talks.resume(p)
@@ -180,6 +183,7 @@ function dropActor(m){
  dirty=true
 }
 function detach(p,immediate=false){
+ if(p.m?.owner===p)spirit.leave(p.m)
  if(p.m?.owner===p){if(immediate)talks.end(p.m);else talks.suspend(p.m)}
  if(p.m)announce()
  const m=p.m
@@ -207,6 +211,7 @@ function deny(p,why,now=true){
 function take(p){
  announce()
  const m=p.m,old=m.owner
+ spirit.leave(m)
  if(old||!m.chat?.suspended)talks.end(m)
  actions.clear(m)
  meetings.leave(m,'Phiên điều khiển đã thay đổi.')
@@ -319,7 +324,7 @@ async function reload(){
    if(draining)return
    if(world?.map.key!==raw.key){
     ready=false
-    for(const m of members.values()){actions.clear(m);meetings.leave(m,'Bản đồ vừa thay đổi.')}
+    for(const m of members.values()){spirit.leave(m);actions.clear(m);meetings.leave(m,'Bản đồ vừa thay đổi.')}
     for(const p of peers)if(p.verified){p.synced=false;send(p,{type:'loading'})}
     const map=build(raw)
     if(!world){
@@ -356,7 +361,7 @@ function refreshMembers(){
 }
 function startWatching(){
  if(draining||watchStop)return
- watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs,()=>clock.hint())
+ watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs,()=>clock.hint(),()=>spirit.hint())
 }
 function receive(p,b){
  if(p.closed)return
@@ -377,7 +382,7 @@ function receive(p,b){
  if(clientAnimation(b))return deny(p,'format',false)
  if(b.op==='ready'){
   if(b.map!==world.map.version)return requestMap(p)
-  if(p.synced&&p.m.owner===p)meetings.leave(p.m)
+  if(p.synced&&p.m.owner===p){spirit.cancel(p.m);meetings.leave(p.m);spirit.hint()}
   p.social=b.social===true
   p.pointer=b.pointer===true
   p.outdoors=p.social&&b.outdoors===true
@@ -409,6 +414,17 @@ function receive(p,b){
  if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
  p.seq=b.seq
  if(b.op==='carSwitch'||a.npc||a===world.captain||members.get(m.id)!==m||a.instanceId!==m.instanceId||m.uid!==p.uid)return reject('readonly')
+ if(b.op==='spirit')return spirit.command(p,b,now)
+ if(m.owner===p){
+  const band=a.spiritBand
+  if(['point','pointNow','door','confirm'].includes(b.op)){
+   if(band?.walking===false||b.pace==='run'&&!band?.running)return reject('readonly')
+   spirit.cancel(m)
+  }
+  if(b.op==='scene'&&b.outdoors)spirit.cancel(m)
+  if(band&&!band.interactions&&(['actionStart','approach','greet','say'].includes(b.op)||
+   b.op==='answer'&&b.accept||b.op==='npcTalk'&&!['end','cancel'].includes(b.task)))return reject('readonly')
+ }
  if(b.op==='npcTalk'){
   void talks.command(p,b).catch(()=>{if(m.owner===p)send(p,{type:'npcTalk',event:'problem',seat:p.control,message:'Dịch vụ hội thoại tạm thời không khả dụng.'})})
   return
@@ -510,12 +526,19 @@ const server=http.createServer((req,res)=>{
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
   res.end(body && JSON.stringify(body))
  }
+ if(req.url==='/spirit-ticket'&&hosts.has(req.headers.host)&&!draining&&ready)return void spirit.claim(req,end)
+ if(req.method==='GET'&&/^\/spirit-calendar\?from=\d{13}$/.test(req.url)&&hosts.has(req.headers.host)&&ready){
+  const from=Number(req.url.split('=')[1]),now=Date.now()
+  if(!allowRead(req.socket))return end(429)
+  if(from<clock.schedule.firstMs||from>now+60000)return end(400)
+  return end(200,clock.schedule.windows(from,now+86400000).map(w=>[w.startMs,w.endMs,w.phase==='DAY']))
+ }
  if(req.url==='/npc-ticket'&&hosts.has(req.headers.host)&&!draining&&ready)return void talks.claim(req,end)
  if((req.url==='/npc-control'||req.url==='/npc-position')&&hosts.has(req.headers.host)&&!draining&&ready)return void handleNpc(req,res,npcs,end,allowRead)
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'PORT-01',npcAI:6,npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,npcAI:6,npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/clock05-fingerprint')return end(200,fingerprint)
@@ -612,6 +635,7 @@ const simulation=setInterval(()=>{
   const s=[...peers].find(p=>p.m===m&&p.verified&&p.synced)
   if(s)take(s);else dropActor(m)
  }
+ spirit.step(now)
  talks.step(now)
  npcs?.tick(now)
  actions.step(now)

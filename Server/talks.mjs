@@ -187,10 +187,12 @@ export class Talks{
   s.history=s.history.slice(-20)
   s.inflight=turn;s.last=Date.now()
   this.actions.clear(s.n);this.animate(s.m)
+  const spiritAt=Date.now()
   this.private(s,'thinking',{request:b.request})
   try{
    await this.edge(s,'say',{place:whereabouts(this.world(),s.n.actor),request:b.request,text:b.text,retry:b.retry},turn.abort)
    s.history.push({side:'npc',text:turn.answer})
+   this.spirit?.effect(s.m,'npc',b.request,(Date.now()-spiritAt)/1000)
    this.private(s,'done',{request:b.request})
   }catch(e){
    const cancelled=turn.abort.signal.aborted

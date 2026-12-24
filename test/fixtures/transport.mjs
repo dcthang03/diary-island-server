@@ -19,6 +19,7 @@ globalThis.WebSocket = class extends EventTarget {
   close() { this.readyState = 3 }
 }
 
+const localFetch=globalThis.fetch
 globalThis.fetch = async (uri, options) => {
   const url = new URL(uri)
   if (url.origin !== 'https://fixture.supabase.co') throw Error('Unexpected host')
@@ -54,6 +55,15 @@ globalThis.fetch = async (uri, options) => {
   const role = name === 'captain' ? 'owner' : name === 'B' ? 'manager' : 'resident'
   const profile = {user_id:id, membership_id:membership, display_name:'Guest ' + name}
   switch (route) {
+    case 'POST /rest/v1/rpc/spirit_room': {
+      const ticket=JSON.parse(options.body).p_ticket
+      const result=await localFetch('http://127.0.0.1:'+process.env.PORT+'/spirit-ticket',{
+       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket,user:id})
+      })
+      if(result.status!==200||(await result.json()).member!==membership)return reply({},403)
+      return reply({version:1,energy:66,band:{id:'Comfortable',speed:1,playback:1,walking:true,running:true,interactions:true},
+       config:{rules:{},reservoir:{enabled:true}},houses:[]})
+    }
     case 'POST /rest/v1/rpc/npc_access_self':
       return reply({npc_001:role==='owner'?{allowed:true,billing:'FREE',session:null}:{allowed:false,error:'access'}})
     case 'POST /rest/v1/rpc/wallet_send': {
