@@ -62,6 +62,19 @@ export class LightSchedule{
  constructor(island,{limit=40000,log=console.error}={}){
   this.id=island;this.limit=limit;this.log=log
  }
+ get firstMs(){return this.#edges[0]*minute}
+ // The timeline can only inspect already committed edges, never extend the room.
+ windows(fromMs,toMs){
+  const result=[]
+  let t=Math.max(fromMs,this.firstMs)
+  if(!Number.isSafeInteger(t)||!Number.isSafeInteger(toMs))return result
+  while(t<toMs&&t<this.through){
+   const {phase,cycleNumber,startMs,endMs}=this.#lookup(t,false)
+   result.push({phase,cycleNumber,startMs,endMs})
+   t=endMs
+  }
+  return result
+ }
  get through(){return this.#edges.at(-1)*minute}
  maintain(ms){
   if(ms<origin*minute||ms<this.#retry||this.through-ms>=30*day*minute)return
