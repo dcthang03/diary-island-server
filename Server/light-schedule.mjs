@@ -82,6 +82,14 @@ export class LightSchedule{
  at(ms){
   if(!Number.isFinite(ms)||ms<origin*minute)return null
   this.maintain(ms)
+  return this.#lookup(ms,true)
+ }
+ // Read only the published range. Never extend, retry or displace the live room cache.
+ cycleAt(ms){
+  if(!Number.isSafeInteger(ms)||ms<origin*minute)return null
+  return this.#lookup(ms,false)?.cycleNumber??null
+ }
+ #lookup(ms,cache){
   if(ms>=this.through)return null
   const previous=this.#cache
   if(previous&&ms>=previous.startMs&&ms<previous.endMs)return previous
@@ -94,7 +102,10 @@ export class LightSchedule{
   }
   const startMs=edges[i]*minute,endMs=edges[i+1]*minute
   const next=Object.freeze(edges.slice(i+2,i+6).map(t=>t*minute))
-  return this.#cache=Object.freeze({version,windowId:[version,startMs,next.at(-1)??endMs].join('/'),
-   phase:phaseAt(i),startMs,endMs,next})
+  // v1 never slices its prefix. A compacted schedule must carry the absolute index.
+  const light=Object.freeze({version,windowId:[version,startMs,next.at(-1)??endMs].join('/'),
+   phase:phaseAt(i),cycleNumber:1+Math.floor(i/2),startMs,endMs,next})
+  if(cache)this.#cache=light
+  return light
  }
 }

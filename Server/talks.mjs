@@ -127,9 +127,18 @@ export class Talks{
    // The existing NPC ticket already forwards place alongside CLOCK-02 realWorld.
    // Attach the scene at claim time, never from a client message or civil hour.
    if(task.place&&(task.op==='open'||task.op==='say')){
-    const phase=this.light?.()?.phase
-    if(phase==='DAY'||phase==='NIGHT')return end(200,{...task,place:{...task.place,
-     islandLight:phase,scenery:phase==='DAY'?'Trên đảo đang sáng':'Trên đảo đang tối'}})
+    const {phase,cycleNumber}=this.light?.()??{}
+    const place={...task.place}
+    delete place.cycleNumber
+    delete place.islandLight
+    delete place.scenery
+    if(phase==='DAY'||phase==='NIGHT'){
+     place.islandLight=phase
+     place.scenery=phase==='DAY'?'Trên đảo đang sáng':'Trên đảo đang tối'
+     if(Number.isSafeInteger(cycleNumber)&&cycleNumber>0)place.cycleNumber=cycleNumber
+    }
+    place.timeContext='Ngày, thứ, giờ, lễ và tuổi theo ngày dùng realWorld GMT+7. Sáng tối theo islandLight, chu kỳ theo cycleNumber khi được hỏi. Thiếu dữ liệu thì không suy đoán từ islandTime.'
+    return end(200,{...task,place})
    }
    return end(200,task)
   }catch{return end(403)}
