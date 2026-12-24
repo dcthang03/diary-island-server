@@ -1,3 +1,7 @@
+## CLOCK-02 · 24/12/2026
+
+Dùng mốc serverTime của CLOCK-01 cho ngày thực tại Asia/Ho_Chi_Minh. Snapshot chỉ công bố múi giờ và ngày dương, giữ dữ liệu sự kiện riêng ở Tokyo. /health báo clock=2.
+
 ## ICC-NPC-05 · 24/12/2026
 
 Multiplayer đọc quyền riêng bằng JWT, xác minh lại trước khi giữ chỗ, nhận cập nhật qua npc_changed và kiểm tra định kỳ khi Talk đang mở. Giữ ràng buộc ghế Human, khoảng cách, phiên và vé dùng một lần. /health có npcAccess=1 và npcTalk=4.

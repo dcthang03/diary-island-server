@@ -42,3 +42,17 @@ test('Khởi động lại sau 10 năm, mất Supabase, sự kiện cũ và cấ
  assert.throws(()=>validateClock({...base,realHoursPerGameDay:0},'isle'))
  a.stop();b.stop();c.stop()
 })
+
+test('CLOCK-02 · lịch dân sự vẫn chạy khi tạm dừng mô phỏng',async()=>{
+ const clock=new IslandClock('isle',async()=>({...base,paused:true}),()=>{})
+ await clock.refresh()
+ const midnight=Date.parse('2026-12-31T17:00:00Z')
+ assert.equal(clock.snapshot(midnight-1).localDate,'2026-12-31')
+ const s=clock.snapshot(midnight)
+ assert.equal(s.timezone,'Asia/Ho_Chi_Minh')
+ assert.equal(s.localDate,'2027-01-01')
+ assert.equal(s.gameTotalMs,base.gameAnchorMs)
+ assert.equal(s.serverTime,midnight)
+ assert.equal('events' in s,false)
+ clock.stop()
+})

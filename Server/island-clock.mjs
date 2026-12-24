@@ -1,5 +1,7 @@
 // Thời gian thế giới không điều khiển bộ mô phỏng, phiên đăng nhập hoặc hạn mức.
 const dayMs=86400000
+const timezone='Asia/Ho_Chi_Minh'
+const civilDate=new Intl.DateTimeFormat('sv-SE',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'})
 const presets=['dawn','sun','dusk','moon']
 const integer=(v,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=min&&v<=max
 
@@ -34,7 +36,7 @@ export class IslandClock {
  }
  snapshot(serverTime=this.now()){
   if(!this.current)return undefined
-  return {...this.current,serverTime,gameTotalMs:islandTime(this.current,serverTime).gameTotalMs}
+  return {...this.current,serverTime,timezone,localDate:civilDate.format(serverTime),gameTotalMs:islandTime(this.current,serverTime).gameTotalMs}
  }
  // Realtime chỉ báo cần đọc lại, không tin cấu hình do client phát lên kênh công khai.
  hint(){
