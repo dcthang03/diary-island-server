@@ -13,3 +13,7 @@ WebSocket giữ giao thức NPC-4J, bổ sung npcTalk. Trình duyệt chỉ yêu
 Máy chủ chuyển một vé ngẫu nhiên đến npc-ai kèm phiên cư dân. Sau xác thực, Edge đổi vé tại POST /npc-ticket trong 16 giây. Vé chỉ dùng một lần, gắn với tài khoản và phiên. Phòng xác nhận lại quyền và khoảng cách. Máy chủ gửi câu chào, nội dung trả lời, lỗi và trạng thái riêng cho ghế tham gia. Khung chung chỉ có thông tin mô phỏng, cờ sẵn sàng và bận. Bộ vé đặt trong bộ nhớ tiến trình phòng. Nếu mở rộng nhiều máy chủ, cần định tuyến callback về đúng phòng.
 
 Theo dõi /health với ready, npcRegistry, npcTalk. Xem [hướng dẫn ICC](https://github.com/dcthang03/island-control-center/blob/main/docs/ICC-NPC-04.md) để cấu hình khóa, hạn mức và chính sách lưu trữ.
+
+## ICC-NPC-04A
+
+Khi `/health` có `npcPrompt: 1`, phòng nhận biết lỗi `prompt_budget` cho cả mở đầu lẫn trả lời. Phòng báo riêng cho người đang Talk và không tự thử lại. Chủ đảo có thể kiểm tra mức dự phòng của model tại **Global NPC Behaviour Rules → Preview Final System Prompt**. Bộ ghép, lịch sử và bản sao prompt nằm ở Supabase. Không gửi chỉ dẫn hệ thống qua WebSocket.

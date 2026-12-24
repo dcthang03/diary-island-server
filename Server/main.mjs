@@ -499,7 +499,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'FIN-01',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,clock:1,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'FIN-01',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:1,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'||req.url==='/clock-config'){

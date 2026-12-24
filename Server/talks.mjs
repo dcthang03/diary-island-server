@@ -28,6 +28,7 @@ const errors={
  "provider_rate": "OpenAI đang giới hạn tốc độ yêu cầu.",
  "permission": "OpenAI từ chối quyền truy cập của dự án.",
  "bad_request": "OpenAI từ chối tham số yêu cầu.",
+ "prompt_budget": "Prompt và ngữ cảnh vượt ngân sách token của model. ICC đã dừng trước khi gọi AI.",
  "incomplete": "Phản hồi OpenAI chưa hoàn tất.",
  "output_limit": "Phản hồi chạm giới hạn token đầu ra.",
  "timeout": "Hết thời gian chờ OpenAI.",

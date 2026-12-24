@@ -3,6 +3,17 @@ import {test} from 'node:test'
 import {World,build,prepare} from '../Shared/world.mjs'
 import {Positions,checkSpot} from '../Server/positions.mjs'
 import {Talks} from '../Server/talks.mjs'
+import {tagMessage} from '../Server/messages.mjs'
+
+test('04A · chuyển đúng lỗi ngân sách prompt từ Edge và giải phóng vé',async t=>{
+ const talks=new Talks({project:{url:'https://example.test',publishableKey:'fixture'}})
+ t.mock.method(globalThis,'fetch',async()=>Response.json({error:'prompt_budget'},{status:409}))
+ for(const op of ['open','say']){
+  await assert.rejects(talks.edge({p:{token:'fixture'}},op,{}),/^Error: prompt_budget$/)
+  assert.equal(talks.tickets.size,0)
+ }
+ assert.equal(tagMessage({type:'npcTalk',message:'Prompt và ngữ cảnh vượt ngân sách token của model. ICC đã dừng trước khi gọi AI.'}).code,'prompt_budget')
+})
 
 test('04L · lưới đảo, va chạm, hoãn di chuyển và phục hồi',async()=>{
  const world=new World(build(prepare([])),'test'),actor=world.captain
