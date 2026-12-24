@@ -44,7 +44,7 @@ test('04L · lưới đảo, va chạm, hoãn di chuyển và phục hồi',asyn
 })
 
 test('04L · chỉ phục hồi cửa sổ đúng chủ, không phát vé mở đầu lần nữa',()=>{
- const frames=[],m={uid:'u',instanceId:'i'},p={m,uid:'u',control:'new',outdoors:true,map:'v'}
+ const frames=[],m={uid:'u',instanceId:'i'},p={m,offers:{n:{allowed:true,session:'session'}},uid:'u',control:'new',outdoors:true,map:'v'}
  m.owner=p
  const n={actor:{id:'npc'},record:{version:1,talk:{}}}
  const talks=new Talks({send:(_,frame)=>frames.push(frame),connected:()=>true,human:()=>true,

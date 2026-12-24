@@ -1,3 +1,7 @@
+## ICC-NPC-05 · 24/12/2026
+
+Multiplayer đọc quyền riêng bằng JWT, xác minh lại trước khi giữ chỗ, nhận cập nhật qua npc_changed và kiểm tra định kỳ khi Talk đang mở. Giữ ràng buộc ghế Human, khoảng cách, phiên và vé dùng một lần. /health có npcAccess=1 và npcTalk=4.
+
 # Nhật ký thay đổi
 
 ## ICC-NPC-03 · 24/12/2026

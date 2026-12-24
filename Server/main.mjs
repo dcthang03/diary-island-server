@@ -19,7 +19,11 @@ let clock
 let settings,settingsTimer,npcs,npcTimer
 function refreshNpcs(){
  clearTimeout(npcTimer)
- npcTimer=setTimeout(()=>{if(!draining)void npcs?.refresh(controllers()[0]?.owner.token)},200)
+ npcTimer=setTimeout(()=>{
+  if(draining)return
+  void npcs?.refresh(controllers()[0]?.owner.token)
+  for(const p of peers)if(p.verified&&p.m?.owner===p)void talks.refresh(p)
+ },200)
 }
 function refreshSettings(){
  clearTimeout(settingsTimer)
@@ -44,7 +48,7 @@ const connected=(p,now)=>p&&!p.closed&&p.ws.readyState===1&&p.verified&&p.synced
 const human=m=>m?.controller==='Human'&&m.actor.instanceId===m.instanceId&&m.controlRevision>=(settings?.version??0)
 const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true},human)
 const actions=new ActionRoom(()=>world,()=>settings,()=>{dirty=true})
-const talks=new Talks({world:()=>world,room:()=>npcs,send,human,connected,actions,project:data.config.project,mark:()=>{dirty=true}})
+const talks=new Talks({world:()=>world,room:()=>npcs,send,human,connected,actions,access:data.npcAccess,project:data.config.project,mark:()=>{dirty=true}})
 let catalogTimer,carRevision=0
 function catalogChanged(){
  refreshNpcs()
@@ -154,7 +158,12 @@ function publish(single=null,full=false){
   for(const id of p.paths.keys())if(!w.people.some(a=>a.id===id))p.paths.delete(id)
   if(p.social&&active)f.contacts=contacts
   actions.frame(p,f)
-  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.npcTalk=p.m.role==='owner'&&human(p.m);f.social=true;f.pointNow=true;f.serverVersion="FIN-01";announce()}
+  if(full||p.sentOffers!==p.offers||p.sentActive!==active){
+   f.npcAccess=active?p.offers??{}:{}
+   f.npcTalk=active&&Object.values(f.npcAccess).some(x=>x.allowed)
+   p.sentOffers=p.offers;p.sentActive=active
+  }
+  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="ICC-NPC-05";announce()}
   p.sentConfig=configVersion
   send(p,f)
   if(full&&active)talks.resume(p)
@@ -271,7 +280,10 @@ async function check(p,token,force=false){
    await npcs.initial
    if(p.closed||p.pending||draining||!ready)return
   }
+  const offers=u.controller==='Human'?await talks.readOffers(token):{}
+  if(p.closed||p.pending||draining||!ready)return
   attach(p,u,revision)
+  p.offers=offers
   p.token=token
   if(!before||p.m.actor.configVersion!==settings.version||p.m.actor.configModel!==u.model){
    settings.bind(p.m)
@@ -396,7 +408,10 @@ function receive(p,b){
  if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
  p.seq=b.seq
  if(b.op==='carSwitch'||a.npc||a===world.captain||members.get(m.id)!==m||a.instanceId!==m.instanceId||m.uid!==p.uid)return reject('readonly')
- if(b.op==='npcTalk')return talks.command(p,b)
+ if(b.op==='npcTalk'){
+  void talks.command(p,b).catch(()=>{if(m.owner===p)send(p,{type:'npcTalk',event:'problem',seat:p.control,message:'Dịch vụ hội thoại tạm thời không khả dụng.'})})
+  return
+ }
  if(b.pace==='run'&&m.chat)return reject('busy')
  if(m.chat&&m.owner===p){
   if(['point','pointNow','door'].includes(b.op)||b.op==='scene'&&!b.outdoors)talks.end(m)
@@ -499,7 +514,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'FIN-01',npcRegistry:1,npcTalk:3,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:1,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'ICC-NPC-05',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:1,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/character-config'||req.url==='/clock-config'){

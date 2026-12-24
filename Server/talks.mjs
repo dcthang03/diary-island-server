@@ -3,9 +3,20 @@ import {randomUUID} from 'node:crypto'
 import {nearby,face} from './rendezvous.mjs'
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
-const fields={start:['target','language','targetInstance','targetVersion'],end:['session'],say:['session','request','text','retry'],cancel:['session','request']}
+const fields={start:['offer','target','language','targetInstance','targetVersion'],end:['session'],say:['session','request','text','retry'],cancel:['session','request']}
 const accepted='CONVERSATION_ACTIVE'
 const errors={
+ "access":"Dịch vụ hội thoại chưa khả dụng cho bạn.",
+ "paid_off":"Dịch vụ trả phí chưa khả dụng.",
+ "consent_required":"Giá đã thay đổi. Vui lòng xác nhận lại trước khi gửi.",
+ "insufficient":"Số dư khả dụng không đủ cho lượt này.",
+ "service_limit":"Lượt này vượt mức phí cho phép.",
+ "sponsor":"Hạn mức tài trợ đã hết hoặc chưa được cấp.",
+ "resident_rate":"Bạn đã đạt giới hạn lượt trò chuyện mỗi phút.",
+ "resident_sessions":"Bạn đã đạt giới hạn phiên đồng thời.",
+ "resident_tokens":"Bạn đã đạt giới hạn token hôm nay.",
+ "resident_budget":"Bạn đã đạt hạn mức chi tiêu hôm nay.",
+ "resident_month":"Bạn đã đạt hạn mức chi tiêu tháng này.",
  "busy": "NPC đang bận.",
  "quota": "Hạn mức hội thoại cũ đã hết.",
  "duplicate": "Tin nhắn này đã được xử lý hoặc đang chờ trả lời.",
@@ -14,7 +25,7 @@ const errors={
  "cooldown": "NPC đang nghỉ giữa hai lượt. Vui lòng chờ rồi gửi lại.",
  "npc_rate": "Đã đạt giới hạn request/phút của NPC.",
  "connection_rate": "Đã đạt giới hạn request/phút của kết nối ICC.",
- "resident_daily": "Bạn đã đạt giới hạn request/ngày với NPC này.",
+ "resident_daily": "Bạn đã đạt giới hạn lượt trò chuyện hôm nay.",
  "npc_daily": "NPC đã đạt giới hạn request/ngày.",
  "connection_daily": "Kết nối ICC đã đạt giới hạn request/ngày.",
  "pricing": "Model chưa có đơn giá hợp lệ hoặc đang tắt trong ICC.",
@@ -40,6 +51,41 @@ export class Talks{
  tickets=new Map()
  sessions=new Map()
  constructor(deps){Object.assign(this,deps)}
+ async readOffers(token){
+  try{
+   const offers=await this.access(token)
+   if(!offers||typeof offers!=='object'||Array.isArray(offers))return {}
+   return Object.fromEntries(Object.entries(offers).map(([id,row])=>{
+    if(row?.allowed!==true||!['FREE','SPONSORED','PAID'].includes(row.billing))
+     return [id,{allowed:false,error:['paid_off','sponsor'].includes(row?.error)?row.error:'access'}]
+    const item={allowed:true,billing:row.billing,session:row.session??null}
+    if(item.billing==='PAID'){
+     const {method,version,fixed,rates}=row.price??{}
+     if(!Number.isSafeInteger(version)||!['METERED','CUSTOM_TOKEN_PRICE','FIXED_REQUEST_PRICE'].includes(method)||
+       ![row.paid,row.maximum,row.available??'0'].every(x=>typeof x==='string'&&/^\d+(\.\d{1,8})?$/.test(x)))return [id,{allowed:false,error:'paid_off'}]
+     item.price={method,version}
+     if(method==='FIXED_REQUEST_PRICE')item.price.fixed=fixed
+     if(method==='CUSTOM_TOKEN_PRICE')item.price.rates={input:rates.input,output:rates.output,cached:rates.cached,write30:rates.write30}
+     Object.assign(item,{paid:row.paid,maximum:row.maximum,available:row.available??'0'})
+    }
+    return [id,item]
+   }))
+  }catch{return {}}
+ }
+ async refresh(p){
+  const {m,token,control}=p,seq=p.offerSeq=(p.offerSeq??0)+1
+  const offers=await this.readOffers(token)
+  if(seq!==p.offerSeq||p.token!==token||p.control!==control||p.m!==m||m.owner!==p||!this.connected(p,Date.now()))return false
+  p.offers=offers;this.mark()
+  const s=this.sessions.get(m)
+  if(s&&!s.suspended&&(!offers[s.npc]?.allowed||s.phase===accepted&&offers[s.npc].session!==s.id))this.end(m,errors.access)
+  return true
+ }
+ error(s,reason){
+  if(s.m.role!=='owner'&&!['access','insufficient','consent_required','cooldown','duplicate','busy','sponsor','paid_off','service_limit','timeout','cancelled'].includes(reason)&&!reason?.startsWith('resident_'))
+   return 'Dịch vụ hội thoại tạm thời không khả dụng. Vui lòng thử lại sau.'
+  return errors[reason]||errors.unavailable
+ }
  private(s,event,extra={}){
   const {p,m}=s
   if(p.m===m&&m.owner===p&&p.control===s.seat&&this.connected(p,Date.now()))
@@ -58,7 +104,7 @@ export class Talks{
   const {p,m,n}=s
   return this.sessions.get(m)===s&&this.connected(p,Date.now())&&p.m===m&&m.owner===p&&p.control===s.seat&&
    p.outdoors&&this.human(m)&&!m.meeting&&m.instanceId===s.instance&&this.room().rows.get(s.npc)===n&&
-   n.record.version===s.version&&!!n.record.talk&&!n.record.takeover&&m.role==='owner'&&
+   n.record.version===s.version&&!!n.record.talk&&!n.record.takeover&&p.offers?.[s.npc]?.allowed===true&&
    p.map===this.world().map.version
  }
  // Vé chỉ luân chuyển giữa hai backend. Mỗi yêu cầu phải quay về đúng mô phỏng còn hiệu lực.
@@ -134,7 +180,8 @@ export class Talks{
    s.last=Date.now()
    s.history=[{text:result.greeting,side:'npc'}]
    this.state(s,accepted,{greeting:result.greeting})
-  }catch(e){if(this.sessions.get(m)===s)this.end(m,errors[e.message]||errors.unavailable)}
+   if(!s.suspended)void this.refresh(s.p)
+  }catch(e){if(this.sessions.get(m)===s)this.end(m,this.error(s,e.message))}
  }
  async say(s,b){
   const turn={request:b.request,answer:'',abort:new AbortController()}
@@ -151,19 +198,21 @@ export class Talks{
    const cancelled=turn.abort.signal.aborted
    const retryable=!cancelled&&!b.retry&&['provider','provider_rate','timeout','incomplete'].includes(e.message)
    if(retryable)s.retry={id:b.request,text:b.text}
-   this.private(s,'failure',{request:b.request,retryable,message:cancelled?'Đã hủy phản hồi.':errors[e.message]||errors.provider})
+   this.private(s,'failure',{request:b.request,retryable,message:cancelled?'Đã hủy phản hồi.':this.error(s,e.message)})
+   if(['access','paid_off'].includes(e.message))this.end(s.m,this.error(s,e.message))
   }finally{
    if(this.sessions.get(s.m)===s){
     this.actions.clear(s.m)
     if(s.n.action&&s.n.users===1)this.actions.clear(s.n)
    }
    s.inflight=null;s.last=Date.now()
+   if(!s.suspended&&s.p.offers?.[s.npc]?.billing==='PAID')void this.refresh(s.p)
   }
  }
- command(p,b){
+ async command(p,b){
   const m=p.m,s=this.sessions.get(m),now=Date.now()
   const fail=message=>this.send(p,{type:'npcTalk',event:'problem',seat:p.control,message})
-  if(typeof b.task!=='string'||!this.connected(p,now)||m.owner!==p||!this.human(m)||!p.outdoors||m.role!=='owner'||!Object.hasOwn(fields,b.task)||
+  if(typeof b.task!=='string'||!this.connected(p,now)||m.owner!==p||!this.human(m)||!p.outdoors||!Object.hasOwn(fields,b.task)||
     Object.keys(b).some(k=>!['op','map','epoch','seat','id','seq','task',...fields[b.task]].includes(k)))return fail('Không có quyền hội thoại.')
   if(b.task==='start'){
    if(s&&s.n.actor.id===b.target&&this.valid(s))return this.resume(p)
@@ -171,6 +220,15 @@ export class Talks{
    m.lastTalk=now
    const n=[...this.room().rows.values()].find(x=>x.actor.id===b.target)
    if(!n?.record.talk||n.record.takeover)return fail(errors.unavailable)
+   // Recheck before reserving a physical slot. SQL checks again when the character arrives.
+   if(!await this.refresh(p))return fail(errors.access)
+   const offer=p.offers[n.record.id]
+   if(!offer?.allowed)return fail(errors[offer?.error]||errors.access)
+   if(offer.billing==='PAID'&&(b.offer!==offer.price.version||!/[1-9]/.test(offer.available)))
+    return fail(b.offer!==offer.price.version?errors.consent_required:errors.insufficient)
+   if(this.sessions.has(m)||m.meeting||m.action||!p.outdoors||!this.human(m)||p.map!==this.world()?.map.version||
+      this.room()?.rows.get(n.record.id)!==n||
+      !n.record.talk||n.record.takeover)return fail(errors.unavailable)
    if((b.targetInstance!==undefined||b.targetVersion!==undefined)&&
       (b.targetInstance!==n.instanceId||b.targetVersion!==n.record.version))return fail(errors.unavailable)
    if(n.pendingPoint&&!n.positionError||n.users>=n.record.talk.max||n.action&&!n.users)return fail(errors.busy)
@@ -234,7 +292,7 @@ export class Talks{
    if(s.suspended<Date.now())return this.end(m)
    s.p=p;s.token=p.token;s.seat=p.control;delete s.suspended
   }
-  if(!this.valid(s))return this.end(m)
+  if(!this.valid(s)||s.phase===accepted&&p.offers[s.npc].session!==s.id)return this.end(m,errors.access)
   this.private(s,'restore',{phase:s.phase,history:s.history??[],
    pending:s.inflight?{request:s.inflight.request,answer:s.inflight.answer}:null})
  }
@@ -242,6 +300,10 @@ export class Talks{
   for(const [m,s] of this.sessions){
    if(s.suspended&&now<s.suspended)continue
    if(!this.valid(s)){this.end(m,'Phiên điều khiển đã thay đổi.');continue}
+   if(!s.nextAccess||s.nextAccess<=now){
+    s.nextAccess=now+5000
+    if(!s.checkingAccess)s.checkingAccess=this.refresh(s.p).finally(()=>{s.checkingAccess=null})
+   }
    if(s.phase==='APPROACHING'){
     if(now-s.last>600000){this.end(m,'Không thể tới gần NPC.');continue}
     if(!m.actor.trip){

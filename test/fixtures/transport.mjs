@@ -54,6 +54,8 @@ globalThis.fetch = async (uri, options) => {
   const role = name === 'captain' ? 'owner' : name === 'B' ? 'manager' : 'resident'
   const profile = {user_id:id, membership_id:membership, display_name:'Guest ' + name}
   switch (route) {
+    case 'POST /rest/v1/rpc/npc_access_self':
+      return reply({npc_001:role==='owner'?{allowed:true,billing:'FREE',session:null}:{allowed:false,error:'access'}})
     case 'POST /rest/v1/rpc/wallet_send': {
       const v=JSON.parse(options.body)
       if(new Headers(options.headers).get('x-island-chat')!==process.env.ISLAND_CHAT_KEY||
