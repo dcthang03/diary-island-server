@@ -27,11 +27,15 @@ export function build({list,key}){
   for(const tree of treeItems)if(!gone.has(tree.id))for(const cell of tree.cells)mask[cell]=0
   const grid=new LaneGrid(mask),nav=new NavigationController()
   Object.defineProperty(nav,'grid',{value:grid})
-  const signature=[grid.keys,grid.links,grid.types,grid.owners,grid.component].map(hash)
+  const fingerprint=g=>[g.keys,g.links,g.types,g.owners,g.component].map(hash)
+  const signature=fingerprint(grid)
+  // Pre-PORT tabs must still verify their own five buffers while Pages rolls out.
+  // Only retain hashes. The active world always simulates the new square.
+  const legacySignature=fingerprint(new LaneGrid(mask,true))
   const version=hash(key+signature.join('')).slice(0,24)
   // Return only the public geometry and the same display name used by the map.
   const houses=list.map(e=>({parcel:{...e.parcel,ownerId:'shared'},residence:{...e.residence,yard:undefined},road:{segments:e.road.segments},remote:e.remote?{name:e.remote.name,version:e.remote.version}:undefined}))
-  return {version,signature,key,nav,grid,houses,list}
+  return {version,signature,legacySignature,key,nav,grid,houses,list}
  }catch(e){globalThis.entries=old;throw e}
 }
 export function model(a,id){

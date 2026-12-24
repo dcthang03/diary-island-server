@@ -7,6 +7,7 @@ import {createServer} from 'node:net'
 import {setTimeout as delay} from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import WebSocket from 'ws'
+import portSignature from './fixtures/port-01.json' with {type:'json'}
 import signature from './fixtures/signature.json' with {type:'json'}
 
 const origin = 'https://island.example'
@@ -100,13 +101,18 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'CLOCK-04AB',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
   const map = await response.json()
   assert.equal(map.houses.length,20)
   assert.deepEqual(map.signature,signature)
+  const modern=await (await fetch(base+'/island?port=1',{headers:{origin}})).json()
+  assert.equal(modern.version,map.version)
+  assert.deepEqual(modern.houses,map.houses)
+  assert.deepEqual(modern.signature,portSignature)
+  assert.equal((await fetch(base+'/island?port=1',{headers:{origin:'https://other.example'}})).status,403)
   assert.equal((await fetch(base + '/island',{headers:{origin:'https://other.example'}})).status,403)
   for (const path of ['/','/Server/main.mjs','/.env','/config.js','/Shared/terrain.gz']) {
     assert.equal((await fetch(base + path)).status,404)
@@ -478,7 +484,7 @@ test('CLOCK-01A · khách, vào muộn, đồng bộ lại và nối lại dùng
   assert.equal(initial.clock.realAnchorAt,guest.realAnchorAt)
   assert.equal(initial.clock.serverTime,initial.time)
   assert.equal(initial.clock.light.windowId,cfg.light.windowId)
-  assert.equal(initial.serverVersion,'CLOCK-04AB')
+  assert.equal(initial.serverVersion,'PORT-01')
   assert.equal(initial.clock.light.cycleNumber,guest.light.cycleNumber)
   assert.equal(initial.configVersion,7)
   client.send({op:'sync',clock:{paused:true,revision:10}})
@@ -545,5 +551,31 @@ test('HUD-03 · one run to a free slot, no greeting, walk on next order and stop
  a.command('scene',{outdoors:false})
  await until(()=>row(b)[12]==='idle')
  await rejected(run)
+ await logout(a,b)
+})
+
+test('PORT-01 · two WebSockets cross the former office without a position correction',async t=>{
+ const a=await join(t,'A',desktop),b=await join(t,'B',desktop)
+ const id=a.frame.own,row=c=>c.frame.people.find(r=>r[0]===id)
+ await until(()=>row(b)&&a.frame.online===2)
+ const goal=[-128.25,242.75]
+ a.command('pointNow',{goal,pace:'run'})
+ await until(()=>row(a)[12]==='run'&&row(b)[12]==='run')
+ const near=c=>Math.hypot(row(c)[4]-goal[0],row(c)[5]-goal[1])<.2
+ await until(()=>row(a)[12]==='idle'&&row(b)[12]==='idle'&&near(a)&&near(b),25000)
+ const frames=c=>new Map(c.events.filter(f=>f.type==='frame').map(f=>[f.tick,f.people.find(r=>r[0]===id)]))
+ const peer=frames(b)
+ let matches=0,previous=Infinity
+ for(const [tick,r] of frames(a)){
+  if(!r)continue
+  const d=Math.hypot(r[4]-goal[0],r[5]-goal[1])
+  assert.ok(d<=previous+.1,'no snapback')
+  previous=d
+  if(!peer.get(tick)||r[12]!=='run')continue
+  assert.deepEqual(peer.get(tick).slice(4,14),r.slice(4,14))
+  matches++
+ }
+ assert.ok(matches>3)
+ assert.deepEqual(row(a).slice(4,7),row(b).slice(4,7))
  await logout(a,b)
 })

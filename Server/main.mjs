@@ -163,7 +163,7 @@ function publish(single=null,full=false){
    f.npcTalk=active&&Object.values(f.npcAccess).some(x=>x.allowed)
    p.sentOffers=p.offers;p.sentActive=active
   }
-  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="CLOCK-04AB";announce()}
+  if(full){f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="PORT-01";announce()}
   p.sentConfig=configVersion
   send(p,f)
   if(full&&active)talks.resume(p)
@@ -515,7 +515,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'CLOCK-04AB',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'PORT-01',npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/clock05-fingerprint')return end(200,fingerprint)
@@ -550,7 +550,8 @@ const server=http.createServer((req,res)=>{
     [...peers].every(p=>!connected(p,now)||(p.sentConfig===version&&p.configAck===version))
   return end(200,{ready:true,island:data.island,version,synced})
  }
- if(req.url!=='/island'&&req.url!=='/presence')return end(404)
+ const port=req.url==='/island?port=1'
+ if(!port&&req.url!=='/island'&&req.url!=='/presence')return end(404)
  const origin=req.headers.origin
  if(origin!==undefined){
   if(!origins.has(origin))return end(403)
@@ -562,8 +563,8 @@ const server=http.createServer((req,res)=>{
   if(!allowRead(req.socket)){res.setHeader('Retry-After','30');return end(429)}
   return end(200,{online:online(),clock:clock.snapshot()})
  }
- const {version,signature,houses}=world.map
- return end(200,{version,signature,houses})
+ const {version,signature,legacySignature,houses}=world.map
+ return end(200,{version,signature:port?signature:legacySignature,houses})
 })
 server.headersTimeout=15000
 server.requestTimeout=20000
