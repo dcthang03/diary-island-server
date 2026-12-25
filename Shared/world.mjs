@@ -7,7 +7,7 @@ const json=k=>JSON.parse(read(k))
 const base=z.gunzipSync(read('terrain.gz'))
 Object.assign(globalThis,math,json('scene.json'),{completed:e=>e.residence.constructionStatus==='completed',entries:[]})
 export const {NavigationController}=await import('./owner/navigation.js')
-export const {LaneGrid}=await import('./owner/lanes.js?v=468131b5aa81654e')
+export const {LaneGrid,center}=await import('./owner/lanes.js?v=468131b5aa81654e')
 export const {Traffic,HZ}=await import('./crowd/traffic.js')
 export const {makeCaptain,captain,onDeck,spawn}=await import('./captain.js?v=152ecce989dafaff')
 export const {CharacterEntity,IdleController}=await import('./character.js?v=013605594ba1a8c5')
@@ -71,12 +71,19 @@ export class World extends Traffic{
   if(this.backlog.length){this.backlog=[];throw Error('spawn')}
   return a
  }
+ step(){
+  // Keep indoor entities in the roster, outside the road collision solver.
+  if(!this.people.some(a=>a.inHouse))return super.step()
+  const roster=this.people
+  this.people=roster.filter(a=>!a.inHouse)
+  try{super.step()}finally{this.people=roster}
+ }
  changeMap(next){
   this.map=next;this.nav=next.nav;this.grid=next.grid
   // Cancel invalidated requests. All clients acknowledge the new grid before resuming.
   for(const a of this.people){
    this.stop(a)
-   if(!this.nav.walkable(a.position)){
+   if(!a.inHouse&&!this.nav.walkable(a.position)){
     const spot=this.options(a.rank).find(p=>this.free(p,a,.18))
     if(!spot)throw Error('spawn')
     a.position=spot

@@ -6,7 +6,7 @@ export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
 const allowed=new Set(['POST /rest/v1/rpc/npc_social_runtime01','POST /rest/v1/rpc/npc_life_runtime01','POST /rest/v1/rpc/speech_manage','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/spirit_room','POST /rest/v1/rpc/hud05_resume','POST /rest/v1/rpc/npc_access_self','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/clock05_runtime','POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
-const runtimeAllowed=new Set(['POST /rest/v1/rpc/auth_edge_transport_key','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/clock05_runtime','POST /auth/v1/token'])
+const runtimeAllowed=new Set(['POST /rest/v1/rpc/building_room','POST /rest/v1/rpc/auth_edge_transport_key','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/clock05_runtime','POST /auth/v1/token'])
 function client(jwt,background=false){
  return createClient(cloud.url,cloud.publishableKey,{
   auth:{autoRefreshToken:background,persistSession:false,detectSessionInUrl:false},
@@ -68,7 +68,11 @@ export const readClock=async()=>{await ensureRuntime();return read(db.rpc('islan
 export const spirit=(jwt,ticket)=>read(client(jwt).rpc('spirit_room',{p_ticket:ticket}),'spirit')
 export const inspectSpeech=jwt=>read(client(jwt).rpc('speech_manage',{p_action:'inspect'}),'speech')
 export const readSpeech=async()=>{await ensureRuntime();return read(db.rpc('speech_runtime'),'speech')}
-export function watch(onMember,onHouse,onSettings,onCatalog,onNpcs=()=>{},onClock=()=>{},onSpirit=()=>{},onSpeech=()=>{}){
+export async function building(event=null){
+ await ensureRuntime()
+ return read(db.rpc('building_room',{p_event:event}),'building')
+}
+export function watch(onMember,onHouse,onSettings,onCatalog,onNpcs=()=>{},onClock=()=>{},onSpirit=()=>{},onSpeech=()=>{},onEntry=()=>{}){
  const hint=fn=>({payload})=>{if(payload?.island_id===island)fn()}
  const channel=db.channel('houses:'+island,{config:{private:false}})
  channel.on('broadcast',{event:'membership_changed'},hint(onMember)).on('broadcast',{event:'house_changed'},hint(onHouse))
@@ -76,6 +80,7 @@ export function watch(onMember,onHouse,onSettings,onCatalog,onNpcs=()=>{},onCloc
   .on('broadcast',{event:'character_catalog_changed'},hint(onCatalog))
   .on('broadcast',{event:'island_clock_changed'},hint(onClock))
   .on('broadcast',{event:'camera_map_changed'},hint(onSpeech))
+  .on('broadcast',{event:'building_entry_changed'},hint(onEntry))
   .on('broadcast',{event:'spirit_changed'},hint(onSpirit))
   .on('broadcast',{event:'npc_changed'},hint(onNpcs))
   .subscribe(status=>{if(status==='SUBSCRIBED'){onSettings();onNpcs();onClock();onSpeech()}})

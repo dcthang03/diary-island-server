@@ -12,7 +12,7 @@ import signature from './fixtures/signature.json' with {type:'json'}
 
 const origin = 'https://island.example'
 const authHeader=(name='A')=>({Authorization:'Bearer '+name+'.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.test'})
-const users = Object.fromEntries(['A','B','C','D','E','AI','Script','None','captain','pending','missing','outside','exitTest'].map(k => [k,randomUUID()]))
+const users = Object.fromEntries(['A','B','C','D','E','AI','Script','None','captain','pending','missing','outside','exitTest','enterA','enterB'].map(k => [k,randomUUID()]))
 let child, base, endpoint, exited
 let output = ''
 async function until(check, timeout = 5000) {
@@ -104,7 +104,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,localSocial:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',houseEnter:1,spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,localSocial:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
   }
   assert.equal((await fetch(base+'/island',{headers:{origin}})).status,401)
   const response = await fetch(base + '/island',{headers:{origin,...authHeader()}})
@@ -665,4 +665,35 @@ test('HUD-05 • interrupted transport removes online presence, grace then expir
  assert.notEqual(id,back.frame.own)
  assert.equal(back.frame.active,true)
  await logout(back,watcher)
+})
+
+test('HOUSE-ENTER-01 · server route, scoped observation, reconnect, blocked movement, exit',async t=>{
+ const options={social:true,buildings:1,outdoors:true,pointer:true}
+ const a=await join(t,'enterA',options),b=await join(t,'enterB',options)
+ const house='p1'
+ assert(a.events.find(f=>f.full).entry.includes(house))
+ assert.deepEqual(b.events.find(f=>f.full).entry,[])
+ b.command('building',{task:'enter',house})
+ assert.equal((await b.next('buildingResult')).reason,'access')
+ const phase=(c,state)=>c.events.some(f=>f.occupants?.some(o=>o.state===state&&o.key===house))
+ a.command('building',{task:'enter',house})
+ await until(()=>phase(a,'ENTERING_BUILDING'),14000)
+ await until(()=>phase(a,'INSIDE_BUILDING'))
+ assert(!phase(b,'INSIDE_BUILDING'))
+ const watch=c=>c.send({op:'buildingView',epoch:c.frame.epoch,seat:c.frame.seat,keys:[house]})
+ watch(b)
+ await until(()=>phase(b,'INSIDE_BUILDING'))
+ const shown=b.events.find(f=>f.occupants?.length).occupants[0]
+ assert.deepEqual(Object.keys(shown).sort(),['badge','id','key','state'])
+ assert.equal(shown.badge[3],4)
+ a.command('pointNow',{goal:[1,1]})
+ assert.equal((await a.next('reject')).reason,'readonly')
+ a.send({op:'logout'});await once(a.ws,'close')
+ const again=await join(t,'enterA',options)
+ assert(phase(again,'INSIDE_BUILDING'))
+ again.command('building',{task:'exit'})
+ await until(()=>phase(again,'EXITING_BUILDING'))
+ await until(()=>again.frame.occupants?.length===0)
+ assert.equal(again.frame.occupants.length,0)
+ for(const c of [again,b]){c.send({op:'logout'});await once(c.ws,'close')}
 })

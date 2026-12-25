@@ -1,5 +1,6 @@
 import {clips} from './actions.mjs'
 import {randomUUID} from 'node:crypto'
+const occupancy=new Map()
 const instances=new Map(),progress=new Map()
 let failFirst=true
 // Loaded by the test runner in the child process. Never connects to Supabase.
@@ -29,6 +30,14 @@ globalThis.fetch = async (uri, options) => {
     const user={id:'00000000-0000-4000-8000-000000000001',aud:'authenticated',role:'authenticated',app_metadata:{diary_runtime:true},user_metadata:{},created_at:new Date().toISOString()}
     const exp=Math.floor(Date.now()/1000)+3600
     return reply({access_token:'eyJhbGciOiJIUzI1NiJ9.'+Buffer.from(JSON.stringify({exp,sub:user.id})).toString('base64url')+'.fixture',refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,user})
+  }
+  if (route === 'POST /rest/v1/rpc/building_room') {
+    const e=JSON.parse(options.body).p_event
+    if(!e)return reply({houses:houses.map(h=>({id:h.id,owner:'member-enterA',revision:0,config:{"enabled":true,"permission":"owner","grants":[],"entry":null,"exit":null,"distance":0.85,"enterMs":300,"exitMs":300,"size":34,"offsetX":0,"offsetY":0,"limit":4,"names":true,"indicator":true}})),people:[...occupancy.values()]})
+    if(e.instance!==instances.get(users.enterA)||e.revision!==(occupancy.get(e.instance)?.revision??0))return reply({},403)
+    const row={...e,entry_point:e.entry,exit_point:e.exit,entered_at:new Date().toISOString(),revision:e.revision+1}
+    occupancy.set(e.instance,row)
+    return reply(row)
   }
   if (route === 'POST /rest/v1/rpc/speech_runtime') return reply({
    island:'isle',revision:1,camera:{"lock":true,"dayLock":true,"nightLock":true,"login":3,"find":3,"smooth":true,"speed":14,"damping":1,"offsetX":0,"offsetY":0,"manualPan":true,"afterTeleport":true,"dayDefault":3,"dayMin":3,"dayMax":4,"nightDefault":3,"nightMin":3,"nightMax":4,"zoom":[1,1.618033988749895,2.618033988749895,4.23606797749979]},
@@ -65,7 +74,13 @@ globalThis.fetch = async (uri, options) => {
   const role = name === 'captain' ? 'owner' : name === 'B' ? 'manager' : 'resident'
   const profile = {user_id:id, membership_id:membership, display_name:'Guest ' + name}
   switch (route) {
-    case 'POST /rest/v1/rpc/hud05_resume': return reply(progress.get(id)??null)
+    case 'POST /rest/v1/rpc/hud05_resume': {
+     if(name==='enterA'){
+      const [x,y]=houses[0].metadata.road.segments[0].path[1]
+      return reply({instance:instances.get(id),x,y,direction:0})
+     }
+     return reply(progress.get(id)??null)
+    }
     case 'POST /rest/v1/rpc/spirit_room': {
       const ticket=JSON.parse(options.body).p_ticket
       const result=await localFetch('http://127.0.0.1:'+process.env.PORT+'/spirit-ticket',{

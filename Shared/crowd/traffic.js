@@ -42,7 +42,7 @@ export class Traffic{
   this.nav=nav;this.grid=nav.grid;this.epoch=epoch
  }
  free(p,except,padding=0){
-  return this.nav.walkable(p)&&this.people.every(b=>b===except||dist(p,b.position)>=gap+padding)
+  return this.nav.walkable(p)&&this.people.every(b=>b.inHouse||b===except||dist(p,b.position)>=gap+padding)
  }
  spawn(a,options){
   const p=options.find(q=>this.free(q,null,.18))

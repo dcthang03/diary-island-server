@@ -27,7 +27,7 @@ export class Meetings{
  }
  available(m){
   const p=m?.owner
-  return !!(m?.actor?.spiritBand?.interactions!==false&&!m?.action&&!m?.chat&&!m?.switching&&m?.controller==='Human'&&this.human(m)&&!!p&&p.uid===m.uid&&!!m.ticket&&p.social&&p.outdoors&&p.m===m&&this.connected(p,Date.now())&&
+  return !!(!m?.inside&&!m?.savingHouse&&m?.actor?.spiritBand?.interactions!==false&&!m?.action&&!m?.chat&&!m?.switching&&m?.controller==='Human'&&this.human(m)&&!!p&&p.uid===m.uid&&!!m.ticket&&p.social&&p.outdoors&&p.m===m&&this.connected(p,Date.now())&&
    p.map===this.getWorld().map.version&&this.members.get(m.id)===m)
  }
  state(m){

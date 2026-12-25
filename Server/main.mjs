@@ -1,3 +1,4 @@
+import {Occupancy} from './occupancy.mjs'
 import {LocalSocial} from './local-social.mjs'
 import {SpiritRoom} from './spirits.mjs'
 import {Positions} from './positions.mjs'
@@ -51,6 +52,14 @@ function send(p,obj){
 const connected=(p,now)=>p&&!p.closed&&p.ws.readyState===1&&p.verified&&p.synced&&p.deadline>now
 // Một ghế mạng có thể vẫn kết nối ở chế độ quan sát. Chỉ ghế Human đã xác minh mới phát lệnh.
 const human=m=>m?.controller==='Human'&&m.actor.instanceId===m.instanceId&&m.controlRevision>=(settings?.version??0)
+let houseTimer
+const occupancy=new Occupancy({world:()=>world,members,send,rpc:data.building,mark:()=>{dirty=true},
+ online:(m,now)=>connected(m.owner,now),
+ active:(m,now)=>connected(m.owner,now)&&human(m)&&m.owner.outdoors,
+ retry:()=>{clearTimeout(houseTimer);houseTimer=setTimeout(refreshEntry,4500)}})
+function refreshEntry(){
+ if(!draining&&data.config.runtimeCredentials.email)void occupancy.refresh().catch(occupancy.retry)
+}
 const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true},human)
 const actions=new ActionRoom(()=>world,()=>settings,()=>{dirty=true})
 const spirit=new SpiritRoom({world:()=>world,members,human,connected,actions,send,sync:data.spirit,mark:()=>{dirty=true}})
@@ -180,8 +189,10 @@ function publish(single=null,full=false){
   // Bổ sung bên cạnh mảng people cũ, tuyệt đối không gửi ID tài khoản hoặc mã thành viên.
   f.instances=instances
   npcs?.profiles(p,f)
+  if(p.buildings)occupancy.frame(p,f,full)
   if(full)p.paths.clear()
   for(const {a,k,row} of rows){
+   if(!p.buildings&&a.id!==own&&a.inHouse)continue
    f.people.push(row)
    if(a.trip&&p.paths.get(a.id)!==k)f.routes[a.id]=a.trip.path
    if(!full&&a.trace?.length)f.tracks[a.id]=a.trace
@@ -291,6 +302,7 @@ function attach(p,u,revision){
   if(m.actor.car?.characterId!==u.car?.characterId)world.stop(m.actor)
   m.actor.configModel=null
  }
+ if(!m.occupancyLoaded){m.occupancyLoaded=true;occupancy.restore(m)}
  setCharacter(m,u.car)
  m.cid=characterKey(u)
  m.carRevision=revision
@@ -324,6 +336,8 @@ async function check(p,token,force=false){
    if(p.closed||p.pending||draining||!ready)return
   }
   const offers=u.controller==='Human'?await talks.readOffers(token):{}
+  if(p.closed||p.pending||draining||!ready)return
+  await occupancy.join(u)
   if(p.closed||p.pending||draining||!ready)return
   attach(p,u,revision)
   p.offers=offers
@@ -365,6 +379,7 @@ async function reload(){
     for(const m of members.values()){spirit.leave(m);actions.clear(m);meetings.leave(m,'Bản đồ vừa thay đổi.')}
     for(const p of peers)if(p.verified){p.synced=false;send(p,{type:'loading'})}
     const map=build(raw)
+    if(data.config.runtimeCredentials.email)await occupancy.refresh()
     if(!world){
      world=new World(map,epoch)
      world.captain.instanceId=world.idleInstance=randomUUID()
@@ -399,7 +414,7 @@ function refreshMembers(){
 }
 function startWatching(){
  if(draining||watchStop)return
- watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs,()=>clock.hint(),()=>spirit.hint(),speechHint)
+ watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs,()=>clock.hint(),()=>spirit.hint(),speechHint,refreshEntry)
 }
 // One exit per controlling seat. The database commits the server snapshot, Spirit
 // settlement and any NPC close together before the last frame is acknowledged.
@@ -465,6 +480,7 @@ function receive(p,b){
  if(b.op==='ready'){
   if(b.map!==world.map.version)return requestMap(p)
   if(p.synced&&p.m.owner===p){spirit.cancel(p.m);meetings.leave(p.m);spirit.hint()}
+  p.buildings=b.buildings===1;p.roofs=null
   p.social=b.social===true
   p.speech=p.social&&b.speech===1;p.lens=null
   p.pointer=b.pointer===true
@@ -479,6 +495,13 @@ function receive(p,b){
   return
  }
  if(!p.synced)return
+ if(b.op==='buildingView'){
+  if(b.epoch===epoch&&b.seat===p.control&&p.buildings&&Array.isArray(b.keys)&&b.keys.length<=56&&
+    b.keys.every(k=>typeof k==='string'&&/^p[0-9]{1,12}$/.test(k))){
+   p.roofs=new Set(b.keys);dirty=true
+  }
+  return
+ }
  if(b.op==='speechView'){
   if(b.epoch===epoch&&b.seat===p.control&&p.speech&&p.m?.owner===p&&p.map===world.map.version)
    speech.viewport(p,b)
@@ -502,8 +525,18 @@ function receive(p,b){
  if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
  p.seq=b.seq
  if(b.op==='carSwitch'||a.npc||a===world.captain||members.get(m.id)!==m||a.instanceId!==m.instanceId||m.uid!==p.uid)return reject('readonly')
+ if(m.savingHouse)return reject('busy')
  if(b.op==='characterExit')return void exitCharacter(p,b)
  if(m.departing)return reject('busy')
+ if(b.op==='building'){
+  if(!p.buildings||m.owner!==p||!human(m)||m.switching||m.meeting||m.chat||m.action||m.spirit?.home||
+    Object.keys(b).some(k=>!['op','id','seat','epoch','map','seq','task','house'].includes(k)))return reject('busy')
+  if(b.task==='exit'&&m.inside)return occupancy.exit(m)
+  if(b.task!=='enter'||m.inside||!p.outdoors||a.spiritBand?.walking===false||a.spiritBand?.interactions===false)return reject('readonly')
+  spirit.cancel(m)
+  return occupancy.enter(m,b.house)
+ }
+ if(m.inside&&!['take','wall'].includes(b.op))return reject('readonly')
  if(b.op==='spirit')return spirit.command(p,b,now)
  if(m.owner===p){
   const band=a.spiritBand
@@ -581,7 +614,7 @@ function receive(p,b){
   let goal=b.goal
   if(b.target!==undefined||b.targetInstance!==undefined){
    if(!run||goal!==undefined||typeof b.targetInstance!=='string')return reject('format')
-   const target=world.people.find(other=>other!==a&&other.id===b.target&&other.instanceId===b.targetInstance)
+   const target=world.people.find(other=>other!==a&&!other.inHouse&&other.id===b.target&&other.instanceId===b.targetInstance)
    if(!target)return reject('point')
    // Resolve one free destination. No meeting, target tracking or NPC interaction.
    goal=nearby(world,a,target)
@@ -677,7 +710,7 @@ const server=http.createServer(async(req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,localSocial:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'PORT-01',houseEnter:1,spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,localSocial:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/clock05-fingerprint'){
@@ -765,7 +798,7 @@ const heartbeat=setInterval(()=>{
  if(peers.size)presence()
  if(peers.size&&npcs&&now-(npcs.lastPoll??0)>25000){npcs.lastPoll=now;refreshNpcs()}
  if(settings&&now-(settings.lastPoll??0)>45000){
-  if(settings.lastPoll)void settings.refresh()
+  if(settings.lastPoll){void settings.refresh();if(peers.size)refreshEntry()}
   settings.lastPoll=now
  }
  if((!ready||[...peers].some(p=>p.verified))&&now-mapTime>=(ready?45000:15000))reload()
@@ -779,6 +812,7 @@ const simulation=setInterval(()=>{
   const s=[...peers].find(p=>p.m===m&&p.verified&&p.synced)
   if(s)take(s);else dropActor(m)
  }
+ occupancy.step(now)
  spirit.step(now)
  localSocial.step(now)
  talks.step(now)

@@ -62,7 +62,7 @@ export class Proximity{
  }
  active(m,now){
   const p=m?.owner
-  return !!(p&&p.uid===m.uid&&p.m===m&&p.outdoors&&p.social&&p.map===this.room.getWorld()?.map.version&&
+  return !!(!m.inside&&!m.savingHouse&&p&&p.uid===m.uid&&p.m===m&&p.outdoors&&p.social&&p.map===this.room.getWorld()?.map.version&&
    this.room.connected(p,now)&&this.room.human(m)&&this.room.members.get(m.id)===m)
  }
  inside(m,item,now){
