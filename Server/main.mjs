@@ -9,7 +9,7 @@ import {nearby} from './rendezvous.mjs'
 import {face} from './facing.mjs'
 import {clientAnimation,simulationClip,setCharacter} from './car.mjs'
 import http from 'node:http'
-import {httpReadAuth,protectedReadPaths} from './http-auth.mjs'
+import {httpReadAuth,protectedReadPaths,internalReadAuth} from './http-auth.mjs'
 import {randomUUID} from 'node:crypto'
 import {WebSocketServer} from 'ws'
 import {World,build,model,HZ} from '../Shared/world.mjs'
@@ -610,6 +610,7 @@ function allowRead(socket){
  return true
 }
 const verifyHttpRead=httpReadAuth(data.httpUser)
+const verifyInternalRead=internalReadAuth(data.transportKey)
 const requireHttpReadAuth=true
 const server=http.createServer(async(req,res)=>{
  const end=(status,body)=>{
@@ -618,8 +619,9 @@ const server=http.createServer(async(req,res)=>{
  }
  if(req.url==='/spirit-ticket'&&hosts.has(req.headers.host)&&!draining&&ready)return void spirit.claim(req,end)
  if(req.method==='GET'&&/^\/spirit-calendar\?from=\d{13}$/.test(req.url)&&hosts.has(req.headers.host)&&ready){
-  const from=Number(req.url.split('=')[1]),now=Date.now()
   if(!allowRead(req.socket))return end(429)
+  if(!await verifyInternalRead(req.headers['x-diary-internal']))return end(401)
+  const from=Number(req.url.split('=')[1]),now=Date.now()
   if(from<clock.schedule.firstMs||from>now+60000)return end(400)
   return end(200,clock.schedule.windows(from,now+86400000).map(w=>[w.startMs,w.endMs,w.phase==='DAY']))
  }
@@ -670,7 +672,11 @@ const server=http.createServer(async(req,res)=>{
   return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
- if(req.url==='/clock05-fingerprint')return end(200,fingerprint)
+ if(req.url==='/clock05-fingerprint'){
+  if(!allowRead(req.socket))return end(429)
+  if(!await verifyInternalRead(req.headers['x-diary-internal']))return end(401)
+  return end(200,fingerprint)
+ }
  if(req.url.split('?',1)[0]==='/island-timeline'){
   if(req.url.length>256)return end(400)
   const origin=req.headers.origin
@@ -821,4 +827,5 @@ server.listen(port,bind,()=>{
  console.log('Diary Island Server FIN-01 listening on port',port)
  reload()
 })
+
 

@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto'
+import {createHash,timingSafeEqual} from 'node:crypto'
 export const protectedReadPaths=new Set(['/island','/presence','/clock-config','/character-config','/island-timeline'])
 export function httpReadAuth(getUser,now=Date.now){
  const verified=new Map(),pending=new Map()
@@ -14,7 +14,7 @@ export function httpReadAuth(getUser,now=Date.now){
   const task=(async()=>{
    try{
     const u=await getUser(token)
-    if(!u?.id||u.role!=='authenticated'||u.is_anonymous||u.app_metadata?.diary_runtime===true)return false
+    if(!u?.id||u.role!=='authenticated'||u.is_anonymous||String(u.app_metadata?.diary_runtime)==='true')return false
     const expiration=Number(JSON.parse(Buffer.from(token.split('.')[1],'base64url')).exp)*1000
     if(!Number.isFinite(expiration)||expiration<=now())return false
     if(verified.size>=256)verified.delete(verified.keys().next().value)
@@ -24,5 +24,26 @@ export function httpReadAuth(getUser,now=Date.now){
   })()
   pending.set(hash,task)
   try{return await task}finally{pending.delete(hash)}
+ }
+}
+
+
+export function internalReadAuth(loadKey,now=Date.now){
+ let key,expires=0,pending
+ return async value=>{
+  if(typeof value!=='string'||!/^[a-f0-9]{64}$/.test(value))return false
+  try{
+   if(!key||now()>=expires){
+    if(!pending)pending=(async()=>{
+     try{
+      const current=await loadKey()
+      if(typeof current!=='string'||!/^[a-f0-9]{64}$/.test(current))throw Error('Internal authentication unavailable')
+      key=Buffer.from(current,'hex');expires=now()+60000
+     }finally{pending=null}
+    })()
+    await pending
+   }
+   return timingSafeEqual(key,Buffer.from(value,'hex'))
+  }catch{return false}
  }
 }

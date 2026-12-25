@@ -6,7 +6,7 @@ export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
 const allowed=new Set(['POST /rest/v1/rpc/speech_manage','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/spirit_room','POST /rest/v1/rpc/hud05_resume','POST /rest/v1/rpc/npc_access_self','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/clock05_runtime','POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
-const runtimeAllowed=new Set(['GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/clock05_runtime','POST /auth/v1/token'])
+const runtimeAllowed=new Set(['POST /rest/v1/rpc/auth_edge_transport_key','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/clock05_runtime','POST /auth/v1/token'])
 function client(jwt,background=false){
  return createClient(cloud.url,cloud.publishableKey,{
   auth:{autoRefreshToken:background,persistSession:false,detectSessionInUrl:false},
@@ -62,6 +62,7 @@ export async function settings(jwt){
  if(!jwt)await ensureRuntime()
  return read((jwt?client(jwt):db).rpc('icc_runtime'),'settings')
 }
+export async function transportKey(){await ensureRuntime();return read(db.rpc('auth_edge_transport_key'),'internal-auth')}
 export const readActivities=async proof=>{await ensureRuntime();return read(db.rpc('clock05_runtime',{p_proof:proof}),'activity-clock')}
 export const readClock=async()=>{await ensureRuntime();return read(db.rpc('island_clock_runtime'),'island-clock')}
 export const spirit=(jwt,ticket)=>read(client(jwt).rpc('spirit_room',{p_ticket:ticket}),'spirit')
@@ -122,4 +123,5 @@ export const npcWorld=jwt=>read(client(jwt).rpc('npc_runtime'),'npc')
 export const guardNpc=(jwt,b)=>read(client(jwt).rpc('npc_command_guard',{
  p_npc:b.id,p_version:b.version,p_action:b.action.type
 }),'npc')
+
 
