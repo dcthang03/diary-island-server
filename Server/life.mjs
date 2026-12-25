@@ -37,7 +37,7 @@ export function lifeTick(m,w,config,now,live,mode,defaults,changed,actions){
  status.next=now+[1000,5000,15000][level]
  const slot=activityAt(config.schedule,now,m.record.id)
  const key=config.version+':'+slot.key
- if(status.key!==key){if(actions&&leaveLife(m,actions,now)){state('transition');return}if(status.moving&&a.trip)w.stop(a);status.key=key;status.activity=slot.label;status.anchor=slot.anchor;status.start=slot.start;status.moving=false;changed()}
+ if(status.key!==key){if(actions&&leaveLife(m,actions,now)){state('transition');return}if(status.moving&&a.trip)w.stop(a);status.key=key;status.activity=slot.label;status.activityId=slot.id;status.anchor=slot.anchor;status.start=slot.start;status.moving=false;changed()}
  if(a.trip){state('walking');return}
  status.moving=false
  const interaction=config.interactions?.[slot.id]

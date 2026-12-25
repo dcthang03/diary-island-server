@@ -11,6 +11,7 @@ import portSignature from './fixtures/port-01.json' with {type:'json'}
 import signature from './fixtures/signature.json' with {type:'json'}
 
 const origin = 'https://island.example'
+const authHeader=(name='A')=>({Authorization:'Bearer '+name+'.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.test'})
 const users = Object.fromEntries(['A','B','C','D','E','AI','Script','None','captain','pending','missing','outside','exitTest'].map(k => [k,randomUUID()]))
 let child, base, endpoint, exited
 let output = ''
@@ -37,6 +38,7 @@ before(async () => {
     env:{
       ...process.env, ISLAND_CHAT_KEY:randomUUID().replaceAll('-','').repeat(2), PORT:String(port), RENDER:'false', ALLOWED_ORIGINS:origin,
       SUPABASE_URL:'https://fixture.supabase.co', SUPABASE_PUBLISHABLE_KEY:'sb_publishable_fixture',
+      SUPABASE_RUNTIME_EMAIL:'runtime@fixture.test',SUPABASE_RUNTIME_PASSWORD:'fixture-runtime-test-password',
       TEST_USERS:JSON.stringify(users), MP_ALLOWED_USER_IDS:Object.entries(users)
         .filter(([key]) => key !== 'outside').map(([,id]) => id).join(',')
     }
@@ -102,14 +104,15 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,localSocial:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
   }
-  const response = await fetch(base + '/island',{headers:{origin}})
+  assert.equal((await fetch(base+'/island',{headers:{origin}})).status,401)
+  const response = await fetch(base + '/island',{headers:{origin,...authHeader()}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
   const map = await response.json()
   assert.equal(map.houses.length,20)
   assert.deepEqual(map.signature,signature)
-  const modern=await (await fetch(base+'/island?port=1',{headers:{origin}})).json()
+  const modern=await (await fetch(base+'/island?port=1',{headers:{origin,...authHeader()}})).json()
   assert.equal(modern.version,map.version)
   assert.deepEqual(modern.houses,map.houses)
   assert.deepEqual(modern.signature,portSignature)
@@ -392,7 +395,7 @@ test('ICC-NPC-04I · quyền quản trị độc lập với cá thể Arthur', 
   assert.equal(me[3],'Guest captain')
   assert.equal(me[19],'npc_001')
   assert.notEqual(owner.frame.instances[me[0]].instanceId,owner.frame.instances[captain[0]].instanceId)
-  const status=async()=>fetch(base+'/character-config',{headers:{origin:'https://control.rivebase.com'}}).then(r=>r.json())
+  const status=async()=>fetch(base+'/character-config',{headers:{origin:'https://control.rivebase.com',...authHeader('captain')}}).then(r=>r.json())
   assert.equal((await status()).synced,false)
   owner.send({op:'configAck',version:7,epoch:owner.frame.epoch})
   await until(async()=>(await status()).synced)
@@ -514,30 +517,30 @@ test('SPEECH-01 · verified WebSockets, private/public switch, outsider excluded
 })
 
 test('CLOCK-01A · khách, vào muộn, đồng bộ lại và nối lại dùng chung mốc',async t=>{
- const guest=await until(async()=>(await (await fetch(base+'/presence')).json()).clock)
+ const guest=await until(async()=>(await (await fetch(base+'/presence',{headers:authHeader()})).json()).clock)
  const endpoint=base+'/island-timeline?fromMs='+guest.serverTime+'&toMs='+(guest.serverTime+3600000)
- const reply=await fetch(endpoint,{headers:{origin}})
+ const reply=await fetch(endpoint,{headers:{origin,...authHeader()}})
  assert.equal(reply.status,200)
  assert.equal(reply.headers.get('access-control-allow-origin'),origin)
  const page=await reply.json()
  assert.equal(page.available,false)
  assert.equal(page.phases[0].cycleNumber,guest.light.cycleNumber)
  assert.deepEqual(page.events,[])
- assert.equal((await fetch(endpoint+'&islandId=other')).status,403)
+ assert.equal((await fetch(endpoint+'&islandId=other',{headers:authHeader()})).status,403)
  assert.equal((await fetch(endpoint,{headers:{origin:'https://other.example'}})).status,403)
  assert.equal((await fetch(endpoint,{method:'POST'})).status,405)
- assert.equal((await fetch(endpoint+'&toMs=4')).status,400)
- assert.equal((await fetch(base+'/island-timeline?fromMs=1&toMs=9999999999')).status,400)
+ assert.equal((await fetch(endpoint+'&toMs=4',{headers:authHeader()})).status,400)
+ assert.equal((await fetch(base+'/island-timeline?fromMs=1&toMs=9999999999',{headers:authHeader()})).status,400)
  assert.equal(guest.revision,3)
  assert.equal(guest.updatedBy,undefined)
- const cfg=await (await fetch(base+'/clock-config',{headers:{origin:'https://control.rivebase.com'}})).json()
+ const cfg=await (await fetch(base+'/clock-config',{headers:{origin:'https://control.rivebase.com',...authHeader('captain')}})).json()
  assert.equal(cfg.realAnchorAt,guest.realAnchorAt)
  assert.equal(cfg.light.version,1)
  assert.equal(cfg.light.windowId,guest.light.windowId)
  assert.ok(Number.isSafeInteger(cfg.light.cycleNumber)&&cfg.light.cycleNumber>0)
  assert.equal(cfg.light.cycleNumber,guest.light.cycleNumber)
  assert.ok(cfg.light.startMs<=cfg.serverTime&&cfg.serverTime<cfg.light.endMs)
- assert.equal((await fetch(base+'/clock-config',{headers:{origin}})).headers.get('access-control-allow-origin'),origin)
+ assert.equal((await fetch(base+'/clock-config',{headers:{origin,...authHeader()}})).headers.get('access-control-allow-origin'),origin)
  assert.equal((await fetch(base+'/clock-config',{headers:{origin:'https://other.example'}})).status,403)
  assert.equal((await fetch(base+'/clock-config',{method:'POST'})).status,405)
  for(const name of ['A','B','A','captain']){

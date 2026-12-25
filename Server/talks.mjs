@@ -88,6 +88,10 @@ export class Talks{
    'Xin lỗi, lúc này tôi chưa thể tiếp tục trò chuyện. Chúng ta nói chuyện tiếp sau nhé.'
  }
  private(s,event,extra={}){
+  if(s.ambient){
+   if(event==='failure'&&s.p.m===s.m&&s.m.owner===s.p&&s.p.control===s.seat)this.send(s.p,{type:'localSocialStatus',seat:s.seat,code:'ai_unavailable'})
+   return
+  }
   const {p,m}=s
   if(p.m===m&&m.owner===p&&p.control===s.seat&&this.connected(p,Date.now()))
    this.send(p,{type:'npcTalk',event,session:s.id,seat:s.seat,target:s.n.actor.id,...extra})
@@ -162,7 +166,7 @@ export class Talks{
    if(op!=='say')return await response.json()
    const turn=s.inflight
    // A successful edge admission is the earliest public display boundary.
-   if(!extra.retry&&this.valid(s)&&this.near(s)&&!abort.signal.aborted)
+   if(!s.ambient&&!extra.retry&&this.valid(s)&&this.near(s)&&!abort.signal.aborted)
     this.speech?.add(s,s.m.actor,'resident',extra.text,'public')
    let pending=''
    for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
@@ -174,7 +178,7 @@ export class Talks{
      if(event.error)throw Error(Object.hasOwn(errors,event.error)?event.error:'provider')
      if(event.done)return
      if(typeof event.delta!=='string')throw Error('provider')
-     if(!turn.started){turn.started=true;this.actions.clear(s.m);this.animate(s.n)}
+     if(!turn.started){turn.started=true;if(!s.ambient){this.actions.clear(s.m);this.animate(s.n)}}
      turn.answer+=event.delta
      this.private(s,'delta',{request:extra.request,delta:event.delta})
     }
@@ -189,8 +193,7 @@ export class Talks{
  async accept(s){
   const {m,n}=s,w=this.world()
   this.state(s,'CONVERSATION_REQUEST')
-  this.actions.clear(n);this.actions.clear(m)
-  face(w,m.actor,n.actor);face(w,n.actor,m.actor)
+  if(!s.ambient){this.actions.clear(n);this.actions.clear(m);face(w,m.actor,n.actor);face(w,n.actor,m.actor)}
   s.opening=this.edge(s,'open',{place:whereabouts(w,n.actor)})
   try{
    const result=await s.opening
@@ -199,14 +202,15 @@ export class Talks{
    if(typeof result.greeting!=='string')throw Error('unavailable')
    this.state(s,'CONVERSATION_ACCEPTED')
    s.last=Date.now()
+   if(s.ambient)s.nextAccess=s.last+5000
    s.history=[]
    // Release the input before any static greeting. Older Edge builds can still return a committed opening.
-   const legacy=!Object.hasOwn(result,'delay')&&result.greeting
+   const legacy=!s.ambient&&!Object.hasOwn(result,'delay')&&result.greeting
    if(legacy)s.history.push({text:legacy,side:'npc'})
    this.state(s,accepted,{greeting:legacy||''})
-   if(!legacy)this.scheduleGreeting(s,result)
-   else this.speech?.add(s,n.actor,'npc',legacy,'public')
-   if(!s.suspended)void this.refresh(s.p)
+   if(!s.ambient&&!legacy)this.scheduleGreeting(s,result)
+   else if(legacy)this.speech?.add(s,n.actor,'npc',legacy,'public')
+   if(!s.suspended&&!s.ambient)void this.refresh(s.p)
   }catch(e){if(this.sessions.get(m)===s)this.end(m,this.error(s,e.message))}
  }
  scheduleGreeting(s,{greeting,greetingId,delay}){
@@ -230,7 +234,7 @@ export class Talks{
   if(!b.retry)s.history.push({side:'me',text:b.text})
   s.history=s.history.slice(-20)
   s.inflight=turn;s.last=Date.now()
-  this.actions.clear(s.n);this.animate(s.m)
+  if(!s.ambient){this.actions.clear(s.n);this.animate(s.m)}
   const spiritAt=Date.now()
   this.private(s,'thinking',{request:b.request})
   try{
@@ -247,13 +251,38 @@ export class Talks{
    this.private(s,'failure',{request:b.request,retryable,pause:!cancelled&&!['access','consent_required','insufficient','cooldown','duplicate','busy','cancelled'].includes(e.message),message:cancelled?'Đã hủy phản hồi.':this.error(s,e.message)})
    if(['access','paid_off'].includes(e.message))this.end(s.m,this.error(s,e.message))
   }finally{
-   if(this.sessions.get(s.m)===s){
+   if(this.sessions.get(s.m)===s&&!s.ambient){
     this.actions.clear(s.m)
     if(s.n.action&&s.n.users===1)this.actions.clear(s.n)
    }
    s.inflight=null;s.last=Date.now()
    if(!s.suspended&&s.p.offers?.[s.npc]?.billing==='PAID')void this.refresh(s.p)
   }
+ }
+ async ambient(p,n,text,language,config,now){
+  const m=p.m
+  const valid=()=>this.connected(p,Date.now())&&m.owner===p&&this.human(m)&&p.outdoors&&!m.meeting&&!m.action&&!m.departing&&
+   this.room().rows.get(n.record.id)===n&&n.record.talk&&!n.record.takeover&&['FREE','SPONSORED'].includes(p.offers?.[n.record.id]?.billing)&&
+   Math.hypot(...m.actor.position.map((x,i)=>x-n.actor.position[i]))<=Math.min(config.radius,n.record.talk.distance)&&this.world().grid.clear(m.actor.position,n.actor.position)
+  if(!valid())return false
+  let s=this.sessions.get(m)
+  if(s&&(!s.ambient||s.n!==n||s.phase!==accepted||s.inflight||!this.valid(s)))return false
+  if(!s){
+   if(!await this.refresh(p)||!valid()||this.sessions.has(m)||n.users||n.action&&!lifeOwned(n)||n.pendingPoint)return false
+   s={id:randomUUID(),m,n,p,instance:m.instanceId,version:n.record.version,seat:p.control,token:p.token,npc:n.record.id,
+    settings:{...n.record.talk,distance:Math.min(config.radius,n.record.talk.distance),timeout:Math.min(n.record.talk.timeout,config.sessionMs/1000)},
+    last:now,seen:new Set(),language,ambient:true,walking:config.walking}
+   if(lifeOwned(n)||n.lifeSequence)cancelLife(n,this.actions)
+   n.users=(n.users||0)+1;n.beforeTalk=n.actor.direction
+   this.world().stop(n.actor)
+   m.chat=s;this.sessions.set(m,s)
+   await this.accept(s)
+   if(this.sessions.get(m)===s&&!await this.refresh(p))this.end(m)
+  }
+  if(!this.valid(s)||!this.near(s)||s.phase!==accepted||s.inflight||!valid()){if(this.sessions.get(m)===s&&!s.inflight)this.end(m);return false}
+  const request=randomUUID()
+  s.seen.add(request);void this.say(s,{request,text,retry:0})
+  return true
  }
  async command(p,b){
   const m=p.m,s=this.sessions.get(m),now=Date.now()
@@ -330,7 +359,7 @@ export class Talks{
    if(Number.isInteger(n.beforeTalk))n.actor.direction=n.beforeTalk
    this.room().positions?.flush(n)
   }
-  this.actions.clear(m)
+  if(!s.ambient)this.actions.clear(m)
   this.state(s,'IDLE')
   if(s.opening&&!committed)void s.opening.then(()=>this.edge(s,'close',s.suspended||m.departing?{departure:true}:{})).catch(()=>{})
  }
@@ -346,6 +375,7 @@ export class Talks{
    s.p=p;s.token=p.token;s.seat=p.control;delete s.suspended
   }
   if(!this.valid(s)||s.phase===accepted&&p.offers[s.npc].session!==s.id)return this.end(m,errors.access)
+  if(s.ambient)return
   this.private(s,'restore',{phase:s.phase,history:s.history??[],
    pending:s.inflight?{request:s.inflight.request,answer:s.inflight.answer}:null})
  }
@@ -353,7 +383,7 @@ export class Talks{
   for(const [m,s] of this.sessions){
    if(m.departing||s.suspended&&now<s.suspended)continue
    if(!this.valid(s)){this.end(m,'Phiên điều khiển đã thay đổi.');continue}
-   if(!s.nextAccess||s.nextAccess<=now){
+   if((!s.ambient||s.phase===accepted)&&(!s.nextAccess||s.nextAccess<=now)){
     s.nextAccess=now+5000
     if(!s.checkingAccess)s.checkingAccess=this.refresh(s.p).finally(()=>{s.checkingAccess=null})
    }

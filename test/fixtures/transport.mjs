@@ -25,6 +25,11 @@ globalThis.fetch = async (uri, options) => {
   const url = new URL(uri)
   if (url.origin !== 'https://fixture.supabase.co') throw Error('Unexpected host')
   const route = options.method + ' ' + url.pathname
+  if (route === 'POST /auth/v1/token') {
+    const user={id:'00000000-0000-4000-8000-000000000001',aud:'authenticated',role:'authenticated',app_metadata:{diary_runtime:true},user_metadata:{},created_at:new Date().toISOString()}
+    const exp=Math.floor(Date.now()/1000)+3600
+    return reply({access_token:'eyJhbGciOiJIUzI1NiJ9.'+Buffer.from(JSON.stringify({exp,sub:user.id})).toString('base64url')+'.fixture',refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,user})
+  }
   if (route === 'POST /rest/v1/rpc/speech_runtime') return reply({
    island:'isle',revision:1,camera:{"lock":true,"dayLock":true,"nightLock":true,"login":3,"find":3,"smooth":true,"speed":14,"damping":1,"offsetX":0,"offsetY":0,"manualPan":true,"afterTeleport":true,"dayDefault":3,"dayMin":3,"dayMax":4,"nightDefault":3,"nightMin":3,"nightMax":4,"zoom":[1,1.618033988749895,2.618033988749895,4.23606797749979]},
    speech:{"enabled":true,"background":"#fffdf2","opacity":0.94,"text":"#223737","font":14,"width":260,"lines":4,"radius":18,"border":"#d7d3c7","stroke":1,"shadow":0.14,"offsetX":0,"offsetY":0,"tail":"dots","residentStyle":"regular","npcStyle":"regular","fadeIn":150,"fadeOut":300,"minMs":4000,"maxMs":12000,"speed":17,"queue":5,"segment":true,"public":true,"private":true,"frustum":true,"distance":20,"maxVisible":6,"interior":true,"floor":true,"avoid":true,"priority":true,"mode":"public","debug":false}
@@ -86,7 +91,7 @@ globalThis.fetch = async (uri, options) => {
       if(v.p_amount==='3.00000000')return reply({status:'limit_exceeded'})
       return reply({status:'sent',repeat:false})
     }
-    case 'GET /auth/v1/user': return reply({id})
+    case 'GET /auth/v1/user': return reply({id,role:'authenticated',app_metadata:{},is_anonymous:false})
     case 'GET /rest/v1/island_members':
       return reply([{id:membership, island_id:'isle', user_id:id, role,
         status:name === 'pending' ? 'pending' : 'active'}])

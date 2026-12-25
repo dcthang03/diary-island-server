@@ -26,7 +26,8 @@ export class NpcRoom{
   if(!token||this.busy){if(this.busy)this.again=true;return}
   this.busy=true
   try{
-   const [npc,life]=await Promise.all([this.api.npcWorld(token),Promise.resolve().then(()=>this.api.npcLife(token)).catch(()=>null)])
+   const [npc,life,social]=await Promise.all([this.api.npcWorld(token),Promise.resolve().then(()=>this.api.npcLife(token)).catch(()=>null),Promise.resolve().then(()=>this.api.npcSocial(token)).catch(()=>null)])
+   if(social?.island===this.api.island&&Number.isSafeInteger(social.version)&&(!this.socialConfig||social.version>=this.socialConfig.version)){this.socialConfig=social;this.socialGood=Date.now()}
    this.apply(npc)
    if(life?.island===this.api.island&&Number.isSafeInteger(life.version)&&Array.isArray(life.schedule)&&life.schedule.length&&life.anchors){
     if(!this.lifeConfig||life.version>=this.lifeConfig.version){this.lifeConfig=life;this.lifeGood=Date.now()}

@@ -1,3 +1,4 @@
+import {LocalSocial} from './local-social.mjs'
 import {SpiritRoom} from './spirits.mjs'
 import {Positions} from './positions.mjs'
 import {Talks} from './talks.mjs'
@@ -81,6 +82,7 @@ function speechHint(){
  },200)
 }
 const talks=new Talks({speech,spirit,light:()=>clock?.schedule.at(Date.now()),world:()=>world,room:()=>npcs,send,human,connected,actions,access:data.npcAccess,project:data.config.project,mark:()=>{dirty=true}})
+const localSocial=new LocalSocial({speech,talks,world:()=>world,room:()=>npcs,members:()=>controllers(),send})
 let catalogTimer,carRevision=0
 function catalogChanged(){
  refreshNpcs()
@@ -196,7 +198,7 @@ function publish(single=null,full=false){
   if(full){f.characterExit=1;f.spirit=1;f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="PORT-01";announce()}
   p.sentConfig=configVersion
   send(p,f)
-  if(full)speech.settings(p)
+  if(full){speech.settings(p);p.localSocial=null;localSocial.settings(p)}
   if(full&&active)talks.resume(p)
  }
  if(!single){for(const a of w.people)a.trace=[];dirty=false}
@@ -513,13 +515,19 @@ function receive(p,b){
   if(band&&!band.interactions&&(['actionStart','approach','greet','say'].includes(b.op)||
    b.op==='answer'&&b.accept||b.op==='npcTalk'&&!['end','cancel'].includes(b.task)))return reject('readonly')
  }
+ if(b.op==='localChat'){
+  void localSocial.say(p,b,now).catch(()=>localSocial.tell(p,'unavailable',b.seq))
+  return
+ }
  if(b.op==='npcTalk'){
   void talks.command(p,b).catch(()=>{if(m.owner===p)send(p,{type:'npcTalk',event:'problem',seat:p.control,message:'Dịch vụ hội thoại tạm thời không khả dụng.'})})
   return
  }
  if(b.pace==='run'&&m.chat)return reject('busy')
  if(m.chat&&m.owner===p){
-  if(['point','pointNow','door'].includes(b.op)||b.op==='scene'&&!b.outdoors)talks.end(m)
+  if(['point','pointNow','door'].includes(b.op)||b.op==='scene'&&!b.outdoors){
+   if(!m.chat.ambient||!m.chat.walking||b.op==='door'||b.op==='scene')talks.end(m)
+  }
   else if(action||b.op==='face'||social&&b.op!=='scene')return reject('busy')
  }
  if(!human(m)&&b.op!=='wall')return reject('readonly')
@@ -669,7 +677,7 @@ const server=http.createServer(async(req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,localSocial:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/clock05-fingerprint'){
@@ -772,6 +780,7 @@ const simulation=setInterval(()=>{
   if(s)take(s);else dropActor(m)
  }
  spirit.step(now)
+ localSocial.step(now)
  talks.step(now)
  npcs?.tick(now)
  actions.step(now)
