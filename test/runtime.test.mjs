@@ -9,6 +9,7 @@ const local = {
 }
 const render = {
   ...local, RENDER:'true', PORT:'10000',
+  SUPABASE_RUNTIME_EMAIL:'fixture@example.test', SUPABASE_RUNTIME_PASSWORD:'fixture-password-for-tests',
   RENDER_EXTERNAL_URL:'https://fixture.onrender.com',
   ALLOWED_ORIGINS:'https://island.example,https://preview.example/'
 }
@@ -28,6 +29,6 @@ test('invalid deployment settings fail closed', () => {
     {ALLOWED_ORIGINS:'*'}, {ALLOWED_ORIGINS:'https://island.example/game'},
     {ALLOWED_ORIGINS:'http://island.example'}, {ALLOWED_ORIGINS:undefined},
     {SUPABASE_URL:'https://other.example'}, {SUPABASE_PUBLISHABLE_KEY:'wrong-type'},
-    {MP_ALLOWED_USER_IDS:'malformed'}
+    {MP_ALLOWED_USER_IDS:'malformed'}, {SUPABASE_RUNTIME_EMAIL:undefined}, {SUPABASE_RUNTIME_PASSWORD:'short'}
   ]) assert.throws(() => runtime({...render, ...bad}))
 })

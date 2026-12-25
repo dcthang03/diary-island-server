@@ -1,20 +1,24 @@
 import {createClient} from '@supabase/supabase-js'
 import {runtime} from './runtime.mjs'
+import {runtimeSession} from './runtime-session.mjs'
 import {prepare} from '../Shared/world.mjs'
 export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
 const allowed=new Set(['POST /rest/v1/rpc/speech_manage','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/spirit_room','POST /rest/v1/rpc/hud05_resume','POST /rest/v1/rpc/npc_access_self','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/clock05_runtime','POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
-function client(jwt){
+const runtimeAllowed=new Set(['GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/clock05_runtime','POST /auth/v1/token'])
+function client(jwt,background=false){
  return createClient(cloud.url,cloud.publishableKey,{
-  auth:{autoRefreshToken:false,persistSession:false,detectSessionInUrl:false},
+  auth:{autoRefreshToken:background,persistSession:false,detectSessionInUrl:false},
   realtime:{transport:globalThis.WebSocket},db:{retry:false},global:{headers:jwt?{Authorization:'Bearer '+jwt}:{},fetch:(url,opt={})=>{
-   if(!permitted(new URL(url),opt.method||'GET'))throw Error('read-only')
+   const target=new URL(url),method=opt.method||'GET'
+   if(background ? target.origin!==cloud.url||!runtimeAllowed.has(method+' '+target.pathname) : !permitted(target,method))throw Error('read-only')
    return fetch(url,{...opt,signal:AbortSignal.timeout(8500),redirect:'error'})
   }}
  })
 }
-const db=client()
+const db=client(undefined,true)
+const ensureRuntime=runtimeSession(db.auth,config.runtimeCredentials,()=>console.info('AUTH-API-01B runtime authenticated'))
 export class Denied extends Error{}
 async function read(query,code){
  const {data,error,status}=await query
@@ -33,6 +37,7 @@ async function islandInfo(api){
  return row
 }
 export async function load(){
+ await ensureRuntime()
  const info=await islandInfo(db),rows=[],catalog=new Map()
  for(;;){
   const batch=await read(db.from('houses').select('id,island_id,house_model_id,house_number,house_name,position_x,position_y,rotation_index,metadata,is_demo,version,created_at').eq('island_id',info.id).eq('visibility','public').eq('status','completed').order('id').range(rows.length,rows.length+249),'houses')
@@ -53,14 +58,15 @@ export async function load(){
  island=info.id
  return prepare(list,info.map_version)
 }
-export function settings(jwt){
+export async function settings(jwt){
+ if(!jwt)await ensureRuntime()
  return read((jwt?client(jwt):db).rpc('icc_runtime'),'settings')
 }
-export const readActivities=proof=>read(db.rpc('clock05_runtime',{p_proof:proof}),'activity-clock')
-export const readClock=()=>read(db.rpc('island_clock_runtime'),'island-clock')
+export const readActivities=async proof=>{await ensureRuntime();return read(db.rpc('clock05_runtime',{p_proof:proof}),'activity-clock')}
+export const readClock=async()=>{await ensureRuntime();return read(db.rpc('island_clock_runtime'),'island-clock')}
 export const spirit=(jwt,ticket)=>read(client(jwt).rpc('spirit_room',{p_ticket:ticket}),'spirit')
 export const inspectSpeech=jwt=>read(client(jwt).rpc('speech_manage',{p_action:'inspect'}),'speech')
-export const readSpeech=()=>read(db.rpc('speech_runtime'),'speech')
+export const readSpeech=async()=>{await ensureRuntime();return read(db.rpc('speech_runtime'),'speech')}
 export function watch(onMember,onHouse,onSettings,onCatalog,onNpcs=()=>{},onClock=()=>{},onSpirit=()=>{},onSpeech=()=>{}){
  const hint=fn=>({payload})=>{if(payload?.island_id===island)fn()}
  const channel=db.channel('houses:'+island,{config:{private:false}})
