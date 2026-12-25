@@ -102,7 +102,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -450,6 +450,36 @@ test('HUD-02 · chỉ Actor vẫy tay, hướng nhìn lấy từ cá thể đíc
  assert.deepEqual(wave.people.find(r=>r[0]===target).slice(4,7),to)
  assert.equal(b.events.some(e=>e.type==='social'&&e.event==='meeting'),false)
  await logout(a,b)
+})
+test('SPEECH-01 · verified WebSockets, private/public switch, outsider excluded and no replay',async t=>{
+ const pc={...desktop,speech:1}
+ const a=await join(t,'A',pc),b=await join(t,'B',pc),c=await join(t,'C',pc)
+ const all=[a,b,c]
+ for(const client of all){
+  const cfg=await client.next('speechSettings')
+  assert.equal(cfg.settings.debug,undefined)
+  const {seat,epoch}=client.frame
+  client.send({op:'speechView',w:1920,h:1080,x:0,y:0,level:3,seat,epoch})
+ }
+ const [target,ticket]=await until(()=>a.frame.contacts?.find(([id])=>id===b.frame.own))
+ a.command('greet',{target,ticket,autoGreet:true})
+ const invite=await until(()=>b.events.find(f=>f.phase==='invite'),14500)
+ b.command('answer',{meeting:invite.meeting,accept:true})
+ const {meeting}=await until(()=>a.events.find(f=>f.phase==='chat'),14500)
+ a.command('say',{meeting,text:'private hello',mid:1,visibility:'private'})
+ await until(()=>b.events.find(f=>f.type==='speech'&&f.text==='private hello'))
+ assert.ok(!JSON.stringify(c.events).includes('private hello'))
+ a.command('say',{meeting,text:'public hello',mid:2,visibility:'public'})
+ const event=await until(()=>c.events.find(f=>f.type==='speech'&&f.text==='public hello'))
+ assert.equal(event.participant,false)
+ assert.equal(event.meeting,undefined)
+ assert.notEqual(event.conversation,meeting)
+ assert.equal(event.visibility,'public')
+ assert.ok(!c.events.some(e=>e.event==='speech'))
+ await delay(300)
+ assert.equal(c.events.filter(e=>e.type==='speech').length,1)
+ assert.ok(!JSON.stringify(c.events).includes('private hello'))
+ await logout(...all)
 })
 
 test('CLOCK-01A · khách, vào muộn, đồng bộ lại và nối lại dùng chung mốc',async t=>{

@@ -24,6 +24,10 @@ globalThis.fetch = async (uri, options) => {
   const url = new URL(uri)
   if (url.origin !== 'https://fixture.supabase.co') throw Error('Unexpected host')
   const route = options.method + ' ' + url.pathname
+  if (route === 'POST /rest/v1/rpc/speech_runtime') return reply({
+   island:'isle',revision:1,camera:{"lock":true,"dayLock":true,"nightLock":true,"login":3,"find":3,"smooth":true,"speed":14,"damping":1,"offsetX":0,"offsetY":0,"manualPan":true,"afterTeleport":true,"dayDefault":3,"dayMin":3,"dayMax":4,"nightDefault":3,"nightMin":3,"nightMax":4,"zoom":[1,1.618033988749895,2.618033988749895,4.23606797749979]},
+   speech:{"enabled":true,"background":"#fffdf2","opacity":0.94,"text":"#223737","font":14,"width":260,"lines":4,"radius":18,"border":"#d7d3c7","stroke":1,"shadow":0.14,"offsetX":0,"offsetY":0,"tail":"dots","residentStyle":"regular","npcStyle":"regular","fadeIn":150,"fadeOut":300,"minMs":4000,"maxMs":12000,"speed":17,"queue":5,"segment":true,"public":true,"private":true,"frustum":true,"distance":20,"maxVisible":6,"interior":true,"floor":true,"avoid":true,"priority":true,"mode":"public","debug":false}
+  })
   if (route === 'POST /rest/v1/rpc/island_clock_runtime') return reply({
     islandId:'isle',realAnchorAt:1700000000000,gameAnchorMs:28800000,realHoursPerGameDay:6,
     paused:false,lightingMode:'AUTO',lightingOverride:null,starts:[300,420,1020,1200],

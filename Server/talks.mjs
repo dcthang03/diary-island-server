@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {nearby,face} from './rendezvous.mjs'
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
-const fields={start:['offer','target','language','targetInstance','targetVersion'],end:['session'],say:['session','request','text','retry'],cancel:['session','request']}
+const fields={start:['offer','target','language','targetInstance','targetVersion'],end:['session'],say:['session','request','text','retry','visibility'],cancel:['session','request']}
 const accepted='CONVERSATION_ACTIVE'
 // Only safe categories are sent to residents. Keep keys, identifiers, limits and USD inside ICC.
 const hints={
@@ -160,6 +160,9 @@ export class Talks{
    }
    if(op!=='say')return await response.json()
    const turn=s.inflight
+   // A successful edge admission is the earliest public display boundary.
+   if(!extra.retry&&this.valid(s)&&this.near(s)&&!abort.signal.aborted)
+    this.speech?.add(s,s.m.actor,'resident',extra.text,turn.mode)
    let pending=''
    for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
     pending+=chunk
@@ -201,6 +204,7 @@ export class Talks{
    if(legacy)s.history.push({text:legacy,side:'npc'})
    this.state(s,accepted,{greeting:legacy||''})
    if(!legacy)this.scheduleGreeting(s,result)
+   else this.speech?.add(s,n.actor,'npc',legacy,'private')
    if(!s.suspended)void this.refresh(s.p)
   }catch(e){if(this.sessions.get(m)===s)this.end(m,this.error(s,e.message))}
  }
@@ -213,6 +217,7 @@ export class Talks{
    s.delivered=greetingId
    s.history.push({text:greeting,side:'npc'})
    this.private(s,'greeting',{greeting})
+   this.speech?.add(s,s.n.actor,'npc',greeting,'private')
   },delay)
  }
  cancelGreeting(s){
@@ -220,7 +225,8 @@ export class Talks{
  }
  async say(s,b){
   this.cancelGreeting(s)
-  const turn={request:b.request,answer:'',abort:new AbortController()}
+  const mode=b.visibility==='public'&&this.speech?.cfg?.public?'public':'private'
+  const turn={mode,request:b.request,answer:'',abort:new AbortController()}
   if(!b.retry)s.history.push({side:'me',text:b.text})
   s.history=s.history.slice(-20)
   s.inflight=turn;s.last=Date.now()
@@ -230,12 +236,14 @@ export class Talks{
   try{
    await this.edge(s,'say',{place:whereabouts(this.world(),s.n.actor),request:b.request,text:b.text,retry:b.retry},turn.abort)
    s.history.push({side:'npc',text:turn.answer})
+   if(!s.suspended&&this.valid(s)&&this.near(s)&&!turn.abort.signal.aborted)
+    this.speech?.add(s,s.n.actor,'npc',turn.answer,turn.mode)
    this.spirit?.effect(s.m,'npc',b.request,(Date.now()-spiritAt)/1000)
    this.private(s,'done',{request:b.request})
   }catch(e){
    const cancelled=turn.abort.signal.aborted
    const retryable=!cancelled&&!b.retry&&e.message==='provider_rate'
-   if(retryable)s.retry={id:b.request,text:b.text}
+   if(retryable)s.retry={id:b.request,text:b.text,mode:turn.mode}
    this.private(s,'failure',{request:b.request,retryable,pause:!cancelled&&!['access','consent_required','insufficient','cooldown','duplicate','busy','cancelled'].includes(e.message),message:cancelled?'Đã hủy phản hồi.':this.error(s,e.message)})
    if(['access','paid_off'].includes(e.message))this.end(s.m,this.error(s,e.message))
   }finally{
@@ -298,6 +306,7 @@ export class Talks{
    return fail('Tin nhắn trùng hoặc không hợp lệ.')
   // Giữ cửa sổ chống lặp cục bộ. SQL vẫn kiểm tra toàn bộ ID của phiên.
   if(s.seen.size>=300)s.seen.delete(s.seen.values().next().value)
+  if(b.retry&&s.retry.mode!=='public')b.visibility='private'
   s.seen.add(b.request);s.retry=null
   void this.say(s,b)
  }
@@ -308,6 +317,7 @@ export class Talks{
   if(s.phase==='APPROACHING')this.world().stop(m.actor)
   this.cancelGreeting(s)
   this.state(s,'CONVERSATION_ENDING',{message})
+  this.speech?.end(s)
   this.sessions.delete(m);m.chat=null
   s.inflight?.abort.abort()
   n.users=Math.max(0,n.users-1)

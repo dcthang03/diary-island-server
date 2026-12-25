@@ -5,7 +5,7 @@ import {nearby,seatPair,face,suitable} from './rendezvous.mjs'
 export const socialFields={
  scene:['outdoors'], approach:['target','ticket','autoGreet'], greet:['target','ticket','autoGreet'],
  answer:['meeting','accept'], cancelMeet:['meeting'],
- payment:['meeting','request','amount'],say:['meeting','mid','text'], endChat:['meeting']
+ payment:['meeting','request','amount'],say:['meeting','mid','text','visibility'], endChat:['meeting']
 }
 // Chỉ lấy danh tính đã xác minh. Với 4D, chính thực thể hiện hành giới hạn vòng đời.
 export function characterKey(u){return u.cid??u.character_id??null}
@@ -66,6 +66,7 @@ export class Meetings{
  }
  close(s,message='',cool=false){
   if(!s||!this.sessions.delete(s))return
+  this.speech.end(s)
   const {a,b,id,phase}=s
   if(cool)this.cooldown.set(pairKey(a,b),Date.now()+30000)
   for(const m of [a,b]){

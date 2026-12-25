@@ -53,7 +53,33 @@ const meetings=new Meetings(()=>world,members,connected,send,()=>{dirty=true},hu
 const actions=new ActionRoom(()=>world,()=>settings,()=>{dirty=true})
 const spirit=new SpiritRoom({world:()=>world,members,human,connected,actions,send,sync:data.spirit,mark:()=>{dirty=true}})
 meetings.spirit=spirit
-const talks=new Talks({spirit,light:()=>clock?.schedule.at(Date.now()),world:()=>world,room:()=>npcs,send,human,connected,actions,access:data.npcAccess,project:data.config.project,mark:()=>{dirty=true}})
+const speech=meetings.speech
+speech.phase=now=>clock?.schedule.at(now)?.phase
+let speechTimer,speechBusy=false,speechPending=false
+function speechHint(){
+ clearTimeout(speechTimer)
+ speechTimer=setTimeout(async()=>{
+  if(draining)return
+  if(speechBusy){speechPending=true;return}
+  speechBusy=true
+  try{
+   const row=await data.readSpeech()
+   if(!row||row.island!==data.island)throw Error('speech')
+   speech.configure(row)
+   for(const p of peers)if(connected(p,Date.now()))speech.settings(p)
+  }catch{
+   // Fail closed while a permission or distance change cannot be verified.
+   speech.queues.clear()
+   if(speech.cfg)speech.cfg={...speech.cfg,public:false}
+   speech.revision=0
+   speechTimer=setTimeout(speechHint,12000)
+  }finally{
+   speechBusy=false
+   if(speechPending){speechPending=false;speechHint()}
+  }
+ },200)
+}
+const talks=new Talks({speech,spirit,light:()=>clock?.schedule.at(Date.now()),world:()=>world,room:()=>npcs,send,human,connected,actions,access:data.npcAccess,project:data.config.project,mark:()=>{dirty=true}})
 let catalogTimer,carRevision=0
 function catalogChanged(){
  refreshNpcs()
@@ -169,6 +195,7 @@ function publish(single=null,full=false){
   if(full){f.spirit=1;f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="PORT-01";announce()}
   p.sentConfig=configVersion
   send(p,f)
+  if(full)speech.settings(p)
   if(full&&active)talks.resume(p)
  }
  if(!single){for(const a of w.people)a.trace=[];dirty=false}
@@ -313,7 +340,7 @@ async function check(p,token,force=false){
 function requestMap(p){
  if(p.m?.owner===p){meetings.leave(p.m);actions.clear(p.m)}
  p.synced=false;p.until=Date.now()+30000
- send(p,{type:'map',map:world.map.version,social:true,pointer:true,actions:1})
+ send(p,{type:'map',map:world.map.version,social:true,pointer:true,actions:1,speech:1})
 }
 async function reload(){
  if(draining)return
@@ -337,9 +364,9 @@ async function reload(){
      npcs=new NpcRoom(world,settings,actions,data,controllers,()=>{dirty=true})
      npcs.positions=new Positions(npcs,talks)
      void settings.refresh()
-     startWatching()
+     startWatching();speechHint()
     }
-    else world.changeMap(map)
+    else{speech.queues.clear();world.changeMap(map)}
     tickAt=performance.now();debt=0
     console.log('Map ready')
    }
@@ -361,7 +388,7 @@ function refreshMembers(){
 }
 function startWatching(){
  if(draining||watchStop)return
- watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs,()=>clock.hint(),()=>spirit.hint())
+ watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs,()=>clock.hint(),()=>spirit.hint(),speechHint)
 }
 function receive(p,b){
  if(p.closed)return
@@ -384,6 +411,7 @@ function receive(p,b){
   if(b.map!==world.map.version)return requestMap(p)
   if(p.synced&&p.m.owner===p){spirit.cancel(p.m);meetings.leave(p.m);spirit.hint()}
   p.social=b.social===true
+  p.speech=p.social&&b.speech===1;p.lens=null
   p.pointer=b.pointer===true
   p.outdoors=p.social&&b.outdoors===true
   p.actions=p.social&&b.actions===1
@@ -396,6 +424,11 @@ function receive(p,b){
   return
  }
  if(!p.synced)return
+ if(b.op==='speechView'){
+  if(b.epoch===epoch&&b.seat===p.control&&p.speech&&p.m?.owner===p&&p.map===world.map.version)
+   speech.viewport(p,b)
+  return
+ }
  if(b.op==='configAck'){
   if(b.epoch===epoch&&b.version===p.sentConfig&&b.version===settings.version&&Number.isSafeInteger(b.version))p.configAck=b.version
   return
@@ -533,12 +566,29 @@ const server=http.createServer((req,res)=>{
   if(from<clock.schedule.firstMs||from>now+60000)return end(400)
   return end(200,clock.schedule.windows(from,now+86400000).map(w=>[w.startMs,w.endMs,w.phase==='DAY']))
  }
+ if(req.url==='/speech-view'&&hosts.has(req.headers.host)&&!draining&&ready){
+  if(req.headers.origin!=='https://control.rivebase.com')return end(403)
+  res.setHeader('Access-Control-Allow-Origin',req.headers.origin)
+  res.setHeader('Access-Control-Allow-Headers','authorization')
+  res.setHeader('Access-Control-Allow-Methods','GET')
+  if(req.method==='OPTIONS')return end(204)
+  if(req.method!=='GET'||!allowRead(req.socket))return end(429)
+  const token=req.headers.authorization?.match(/^Bearer ([\w.-]{20,7000})$/)?.[1]
+  if(!token)return end(403)
+  return void data.inspectSpeech(token).then(ok=>{
+   if(ok!==true)return end(403)
+   const p=controllers().find(m=>m.role==='owner')?.owner
+   if(!p?.outdoors||!p.lens?.measurement||!speech.cfg?.debug)return end(404)
+   const {w,h,level,measurement}=p.lens
+   end(200,{w,h,level,...measurement})
+  },()=>end(403))
+ }
  if(req.url==='/npc-ticket'&&hosts.has(req.headers.host)&&!draining&&ready)return void talks.claim(req,end)
  if((req.url==='/npc-control'||req.url==='/npc-position')&&hosts.has(req.headers.host)&&!draining&&ready)return void handleNpc(req,res,npcs,end,allowRead)
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/clock05-fingerprint')return end(200,fingerprint)
@@ -630,6 +680,7 @@ const heartbeat=setInterval(()=>{
 const simulation=setInterval(()=>{
  const t=performance.now(),now=Date.now()
  debt+=Math.min(t-tickAt,500)*HZ/1000;tickAt=t
+ if(!members.size&&speech.queues.size)speech.queues.clear()
  if(!ready||!members.size&&!dirty&&!world.people.some(a=>a.npc&&a.trip)){debt=0;return}
  for(const m of members.values())if(!m.owner&&m.until<=now){
   const s=[...peers].find(p=>p.m===m&&p.verified&&p.synced)
@@ -640,6 +691,7 @@ const simulation=setInterval(()=>{
  npcs?.tick(now)
  actions.step(now)
  meetings.step(now)
+ speech.tick(now)
  if(dirty)publish()
  while(debt>=1){
   debt--
@@ -668,6 +720,7 @@ async function shutdown(){
  clearTimeout(settingsTimer);clearTimeout(catalogTimer);clearTimeout(npcTimer)
  clock?.stop()
  if(settings)settings.stopped=true
+ clearTimeout(speechTimer)
  clearTimeout(watchTimer)
  const force=setTimeout(()=>{for(const p of peers)p.ws.terminate();process.exit(0)},7000)
  const httpClosed=new Promise(done=>server.close(done))
