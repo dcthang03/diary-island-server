@@ -9,16 +9,10 @@ const accepted='CONVERSATION_ACTIVE'
 const hints={
  personal_locked:['Quyền dùng AI của bạn đang bị khóa.','Your AI access is locked.'],
  personal_unconfigured:['Bạn chưa được cấp Personal Spirit.','Personal Spirit is not configured.'],
- public_locked:['Public Spirit đang tạm khóa.','Public Spirit is locked.'],
- public_unconfigured:['NPC chưa được cấp Public Spirit.','Public Spirit is not configured.'],
  personal_spirit_exhausted:['Personal Spirit của bạn đã cạn.','Your Personal Spirit is empty.'],
  personal_insufficient:['Personal Spirit còn lại không đủ cho lượt này.','Not enough Personal Spirit for this turn.'],
- npc_daily_token_limit:['Public Spirit hôm nay không đủ. Hẹn gặp lại sau nhé.','Not enough daily Public Spirit. Please come back later.'],
- npc_monthly_token_limit:['Public Spirit tháng này không đủ.','Not enough monthly Public Spirit.'],
  reservation_pending:['Spirit đang được giữ cho lượt khác.','Spirit is reserved for another turn.'],
- usage_reconciliation_pending:['Lượt trước đang chờ đối soát.','Previous usage is pending reconciliation.'],
- npc_daily_budget_exceeded:['Đã đạt giới hạn ngân sách AI trong ngày.','Daily AI budget reached.'],
- npc_monthly_budget_exceeded:['Đã đạt giới hạn ngân sách AI trong tháng.','Monthly AI budget reached.']
+ usage_reconciliation_pending:['Lượt trước đang chờ đối soát.','Previous usage is pending reconciliation.']
 }
 const errors={
  ...hints,
@@ -42,7 +36,8 @@ const errors={
  ...Object.fromEntries(['provider','timeout','incomplete','provider_rate','quota','npc_rate','connection_rate',
   'npc_daily','connection_daily','pricing','per_call','npc_budget','connection_budget','global_budget','provider_budget',
   'openai_quota','billing','api_key','model','permission','bad_request','parameters','prompt_budget','output_limit',
-  'usage','accounting'].map(code=>[code,'Chúng ta nói chuyện tiếp sau nhé.']))
+  'usage','accounting','public_locked','public_unconfigured','npc_daily_token_limit','npc_monthly_token_limit',
+  'npc_daily_budget_exceeded','npc_monthly_budget_exceeded'].map(code=>[code,'Chúng ta nói chuyện tiếp sau nhé.']))
 }
 export class Talks{
  tickets=new Map()
@@ -82,8 +77,6 @@ export class Talks{
   // Chẩn đoán kỹ thuật chỉ có trong ICC, kể cả khi Owner chơi trên đảo.
   const en=/^en(?:-|$)/i.test(s.language||'')
   if(Object.hasOwn(hints,reason))return hints[reason][en?1:0]
-  if(/budget$|^per_call$/.test(reason)&&reason!=='prompt_budget')
-   return en?'Sorry, the AI budget is unavailable. Please talk later.':'Xin lỗi, ngân sách AI không đủ cho lượt này.'
   if(['api_key','model','billing','provider_rate','openai_quota','provider','timeout','permission'].includes(reason)){
    const vi=reason==='timeout'?'Phản hồi quá thời gian, đang kiểm tra lượt dùng.':
     reason==='provider_rate'?'Dịch vụ AI đang giới hạn tốc độ.':'Dịch vụ AI bên ngoài tạm thời không khả dụng.'

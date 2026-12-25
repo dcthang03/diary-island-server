@@ -71,6 +71,8 @@ const messages={
 const codes=new Map(Object.entries(messages).map(([key,text])=>[text,key]))
 // Legacy adapters can still return localized diagnostic text. Keep those details in ICC.
 const privateReasons=new Set(["provider","connection","connection_rate","npc_rate","npc_daily","connection_daily","quota","pricing","per_call","npc_budget","connection_budget","provider_budget","global_budget","openai_quota","billing","api_key","model","provider_rate","permission","bad_request","parameters","prompt_budget","incomplete","output_limit","timeout","usage","accounting","endpoint","discovery"])
+for(const code of ['public_locked','public_unconfigured','npc_daily_token_limit','npc_monthly_token_limit',
+ 'npc_daily_budget_exceeded','npc_monthly_budget_exceeded'])privateReasons.add(code)
 export function tagMessage(payload){
  if(payload.type!=='social'&&payload.type!=='npcTalk')return payload
  const code=codes.get(payload.message??(payload.final?payload.text:null))
