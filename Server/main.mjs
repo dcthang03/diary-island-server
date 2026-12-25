@@ -9,6 +9,7 @@ import {nearby} from './rendezvous.mjs'
 import {face} from './facing.mjs'
 import {clientAnimation,simulationClip,setCharacter} from './car.mjs'
 import http from 'node:http'
+import {httpReadAuth,protectedReadPaths} from './http-auth.mjs'
 import {randomUUID} from 'node:crypto'
 import {WebSocketServer} from 'ws'
 import {World,build,model,HZ} from '../Shared/world.mjs'
@@ -608,7 +609,9 @@ function allowRead(socket){
  credit--;b.left--
  return true
 }
-const server=http.createServer((req,res)=>{
+const verifyHttpRead=httpReadAuth(data.httpUser)
+const requireHttpReadAuth=process.env.REQUIRE_HTTP_READ_AUTH==='true'
+const server=http.createServer(async(req,res)=>{
  const end=(status,body)=>{
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
   res.end(body && JSON.stringify(body))
@@ -639,6 +642,28 @@ const server=http.createServer((req,res)=>{
  }
  if(req.url==='/npc-ticket'&&hosts.has(req.headers.host)&&!draining&&ready)return void talks.claim(req,end)
  if((req.url==='/npc-control'||req.url==='/npc-position')&&hosts.has(req.headers.host)&&!draining&&ready)return void handleNpc(req,res,npcs,end,allowRead)
+ const readPath=req.url.split('?',1)[0]
+ if(protectedReadPaths.has(readPath)){
+  if(!hosts.has(req.headers.host))return end(403)
+  const origin=req.headers.origin
+  const control=origin==='https://control.rivebase.com'
+  const allowed=control?['/character-config','/clock-config','/island-timeline'].includes(readPath):
+   origins.has(origin)&&(readPath!=='/character-config'||bind==='127.0.0.1')
+  if(origin!==undefined&&!allowed)return end(403)
+  if(origin){
+   res.setHeader('Access-Control-Allow-Origin',origin)
+   res.setHeader('Vary','Origin, Authorization')
+   res.setHeader('Access-Control-Allow-Headers','authorization')
+   res.setHeader('Access-Control-Allow-Methods','GET, HEAD, OPTIONS')
+  }
+  if(req.method==='OPTIONS')return end(origin?204:403)
+  if(!['GET','HEAD'].includes(req.method))return end(405)
+  if(requireHttpReadAuth){
+   if(!req.headers.authorization)return end(401)
+   if(!allowRead(req.socket))return end(429)
+   if(!await verifyHttpRead(req.headers.authorization))return end(401)
+  }
+ }
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
@@ -655,7 +680,7 @@ const server=http.createServer((req,res)=>{
    res.setHeader('Vary','Origin')
   }
   if(!ready||draining||!activities)return end(503)
-  if(!allowRead(req.socket)){res.setHeader('Retry-After','30');return end(429)}
+  if(!requireHttpReadAuth&&!allowRead(req.socket)){res.setHeader('Retry-After','30');return end(429)}
   return void timeline(new URL(req.url,'http://localhost'),activities)
    .then(([status,body])=>end(status,body),()=>end(503))
  }
@@ -687,7 +712,7 @@ const server=http.createServer((req,res)=>{
  }
  if(!ready||draining)return end(503)
  if(req.url==='/presence'){
-  if(!allowRead(req.socket)){res.setHeader('Retry-After','30');return end(429)}
+  if(!requireHttpReadAuth&&!allowRead(req.socket)){res.setHeader('Retry-After','30');return end(429)}
   return end(200,{online:online(),clock:clock.snapshot()})
  }
  const {version,signature,legacySignature,houses}=world.map
@@ -796,3 +821,4 @@ server.listen(port,bind,()=>{
  console.log('Diary Island Server FIN-01 listening on port',port)
  reload()
 })
+

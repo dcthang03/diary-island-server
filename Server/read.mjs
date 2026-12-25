@@ -80,6 +80,11 @@ export function watch(onMember,onHouse,onSettings,onCatalog,onNpcs=()=>{},onCloc
   .subscribe(status=>{if(status==='SUBSCRIBED'){onSettings();onNpcs();onClock();onSpeech()}})
  return ()=>db.removeChannel(channel)
 }
+export async function httpUser(token){
+ const {data,error}=await client(token).auth.getUser(token)
+ if(error)throw Error('auth')
+ return data?.user
+}
 export async function verify(token,joining=false){
  if(typeof token!=='string'||token.length>7000||!/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token))throw new Denied('expired')
  const api=client(token)
@@ -117,3 +122,4 @@ export const npcWorld=jwt=>read(client(jwt).rpc('npc_runtime'),'npc')
 export const guardNpc=(jwt,b)=>read(client(jwt).rpc('npc_command_guard',{
  p_npc:b.id,p_version:b.version,p_action:b.action.type
 }),'npc')
+
