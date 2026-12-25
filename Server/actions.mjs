@@ -1,3 +1,4 @@
+import {eligibleLifeClip} from './life-actions.mjs'
 import {turnToward} from './facing.mjs'
 import {randomUUID} from 'node:crypto'
 import {resolveAction} from './settings.mjs'
@@ -14,7 +15,7 @@ const fields=new Set(['op','epoch','map','id','seat','seq'])
 const label=(s,fallback)=>typeof s==='string'&&s.trim()?s.trim().slice(0,96):fallback
 
 // Chỉ dùng mô tả đã xuất bản từ RPC của thành viên. Trình duyệt còn kiểm tra từng byte và khung atlas.
-export function actionCatalog(car){
+export function actionCatalog(car,includeLife=false){
  const rows=new Map(),duplicates=new Set()
  if(car?.status!=='published'||car.visibility!=='members'||!car.characterId||car.enabled===false||
     !version(car.assetVersion)||!Array.isArray(car.animations))return rows
@@ -27,18 +28,20 @@ export function actionCatalog(car){
      !clip.pages.length||!clip.pages.every(p=>file(p?.path,'.webp')&&digest(p.checksum)))continue
   const info=clip.metadata,meta=info.action??info,animationKey=clip.animationKey
   const actionKey=meta.actionKey??clip.actionKey??animationKey
+  const lifeOnly=includeLife&&eligibleLifeClip(clip)
   const source=String(clip.animationCategory??'').toLowerCase()
   const category=label(meta.category??clip.category,source||'action').toLowerCase()
-  if(!key(animationKey)||!key(actionKey)||[source,category,animationKey,actionKey].some(s=>blocked.test(s)||reserved.test(s))||
+  if(!key(animationKey)||!key(actionKey)||!lifeOnly&&([source,category,animationKey,actionKey].some(s=>blocked.test(s)||reserved.test(s))||
      info.action===false||info.active===false||info.enabled===false||info.internal||info.system||info.transition||
      meta.enabled===false||meta.active===false||meta.internal||meta.system||meta.transition||
-     (animationKey!=='talk'&&!individual.has(source)&&info.action?.enabled!==true&&info.active!==true))continue
-  if(rows.has(actionKey))duplicates.add(actionKey)
+     (animationKey!=='talk'&&!individual.has(source)&&info.action?.enabled!==true&&info.active!==true)))continue
+  const catalogKey=lifeOnly?animationKey:actionKey
+  if(rows.has(catalogKey))duplicates.add(catalogKey)
   const order=meta.sortOrder??clip.sortOrder
-  rows.set(actionKey,{actionKey,animationKey,assetVersion:clip.assetVersion,checksum:clip.checksum,
+  rows.set(catalogKey,{actionKey:catalogKey,animationKey,lifeOnly,assetVersion:clip.assetVersion,checksum:clip.checksum,
    displayName:label(meta.displayName??clip.displayName??clip.animationName,actionKey),
    icon:label(meta.icon??clip.icon,'✦'),category,sortOrder:Number.isFinite(order)?order:100,
-   duration:clip.duration,sourceFps:clip.sourceFps,loop:clip.loop,interruptible:(meta.interruptible??clip.interruptible)!==false,
+   duration:clip.duration,sourceFps:clip.sourceFps,loop:clip.loop,interruptible:lifeOnly||(meta.interruptible??clip.interruptible)!==false,
    animationPlaybackSpeed:positive(clip.defaultAnimationPlaybackSpeed)?clip.defaultAnimationPlaybackSpeed:1,enabled:true})
  }
  for(const k of duplicates)rows.delete(k)
@@ -69,7 +72,7 @@ export class ActionRoom{
   if(m.action&&m.action.state!=='CANCELLED')this.touch(m,{...m.action,state:'CANCELLED'})
  }
  catalog(m){
-  const c=m.actor.car,rows=actionCatalog(c)
+  const c=m.actor.car,rows=actionCatalog(c,!!m.record)
   const stamp=JSON.stringify([m.instanceId,c?.characterId,c?.assetVersion,...rows.values()])
   if(stamp!==m.actionStamp){
    m.actionStamp=stamp
@@ -87,7 +90,7 @@ export class ActionRoom{
   if(f.full)f.actionProtocol=1
   if(f.full||p.sentCatalog!==token){
    p.sentCatalog=f.actionCatalog=token
-   f.actionOptions=token?[...m.actionRows.values()].filter(r=>r.animationKey!=='talk'&&r.actionKey!=='talk'):[]
+   f.actionOptions=token?[...m.actionRows.values()].filter(r=>!r.lifeOnly&&r.animationKey!=='talk'&&r.actionKey!=='talk'):[]
    f.actionKeys=f.actionOptions.map(x=>x.actionKey)
   }
   // Khi trường actions có mặt, thay toàn bộ tập đang phát. Bản rỗng xóa trạng thái cũ.
@@ -133,7 +136,7 @@ export class ActionRoom{
   if(s&&!s.interruptible)return 'locked'
   if(!key(b.actionKey)||!m.actionToken||b.catalog!==m.actionToken)return 'stale'
   const row=m.actionRows.get(b.actionKey)
-  if(!row||row.animationKey==='talk'||row.actionKey==='talk'||a.car?.characterId!==a.characterId)return 'unavailable'
+  if(!row||row.lifeOnly||row.animationKey==='talk'||row.actionKey==='talk'||a.car?.characterId!==a.characterId)return 'unavailable'
   // Điểm nhìn chỉ tham chiếu cá thể công khai. Ghế phát động tác vẫn lấy từ kết nối.
   let target
   if(b.look!==undefined){

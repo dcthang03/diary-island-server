@@ -1,3 +1,4 @@
+import {lifeOwned,cancelLife} from './life-actions.mjs'
 import {whereabouts} from './positions.mjs'
 import {randomUUID} from 'node:crypto'
 import {nearby,face} from './rendezvous.mjs'
@@ -276,7 +277,7 @@ export class Talks{
       !n.record.talk||n.record.takeover)return fail(errors.unavailable)
    if((b.targetInstance!==undefined||b.targetVersion!==undefined)&&
       (b.targetInstance!==n.instanceId||b.targetVersion!==n.record.version))return fail(errors.unavailable)
-   if(n.pendingPoint&&!n.positionError||n.users>=n.record.talk.max||n.action&&!n.users)return fail(errors.busy)
+   if(n.pendingPoint&&!n.positionError||n.users>=n.record.talk.max||n.action&&!lifeOwned(n)&&!n.users)return fail(errors.busy)
    const chat={id:randomUUID(),m,n,p,instance:m.instanceId,version:n.record.version,seat:p.control,token:p.token,
     npc:n.record.id,settings:n.record.talk,last:now,seen:new Set(),
     language:typeof b.language==='string'&&/^[a-zA-Z-]{2,24}$/.test(b.language)?b.language:'vi'}
@@ -285,6 +286,7 @@ export class Talks{
     const goal=nearby(w,m.actor,n.actor,chat.settings.distance)
     if(!goal||!w.request(m.actor,goal,{meeting:'walk',accept:true}))return fail('Không có đường đến gần NPC.')
    }else w.stop(m.actor)
+   if(lifeOwned(n)||n.lifeSequence)cancelLife(n,this.actions)
    if(!n.users)n.beforeTalk=n.actor.direction
    n.users=(n.users||0)+1
    w.stop(n.actor)

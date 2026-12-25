@@ -1,4 +1,5 @@
 import {onDeck} from '../Shared/world.mjs'
+import {lifeOwned,cancelLife} from './life-actions.mjs'
 import {pilot,lifeTick} from './life.mjs'
 import {configure} from './settings.mjs'
 
@@ -73,7 +74,7 @@ export class NpcRoom{
    }
    const a=m.actor,old=m.record
    if(old&&(authority(old)!==authority(n)||old.asset!==n.asset||JSON.stringify(n.script)!==JSON.stringify(old.script))){
-    this.actions.clear(m);w.stop(a);m.index=0;m.due=0;delete m.life
+    cancelLife(m,this.actions);this.actions.clear(m);w.stop(a);m.index=0;m.due=0;delete m.life
    }
    m.record=n
    a.npc=n;a.instanceId=n.instanceId;a.displayName=n.name;a.characterId=n.asset;a.car=car
@@ -95,7 +96,7 @@ export class NpcRoom{
   for(const m of this.rows.values()){
    const n=m.record
    instances[m.actor.id]={instanceId:n.instanceId,characterId:n.asset,npcId:n.id,occupation:n.occupation,
-    talkReady:!!n.talk,talkBusy:!!(m.pendingPoint&&!m.positionError||m.action&&!m.users)||(m.users||0)>=(n.talk?.max??1),
+    talkReady:!!n.talk,talkBusy:!!(m.pendingPoint&&!m.positionError||m.action&&!lifeOwned(m)&&!m.users)||(m.users||0)>=(n.talk?.max??1),
     ...(pilot(n)&&m.life?{life:{state:m.life.state,activity:m.life.activity??null,lod:m.life.lod??3}}:{}),
     controlMode:n.mode,version:n.version,controller:authority(n)==='MANUAL'?'Human':n.mode==='SCRIPTED'?'Script':'AI'}
   }
@@ -118,7 +119,7 @@ export class NpcRoom{
    w.stop(a);a.direction=b.direction;ok=true
   }else if(b.type==='PlayAnimation'){
    const row=m.actionRows.get(b.animationKey)
-   if(!row)return false
+   if(!row||row.lifeOnly)return false
    return !this.actions.start(m,row,Date.now())
   }
   if(ok){this.actions.clear(m);this.changed()}
@@ -142,7 +143,7 @@ export class NpcRoom{
    const n=m.record
    if(pilot(n)&&(this.lifeConfig?.enabled||m.life)){
     const cfg=now-(this.lifeGood??0)<=60000?this.lifeConfig:null
-    lifeTick(m,this.world,cfg,now,live,authority(n),lifeAnchors,this.changed)
+    lifeTick(m,this.world,cfg,now,live,authority(n),lifeAnchors,this.changed,this.actions)
     if(this.lifeConfig?.enabled)continue
    }
    if(m.users||m.due>now||m.actor.trip)continue
@@ -173,7 +174,7 @@ export async function handleNpc(req,res,room,end,allow){
    const verified=await room.api.npcWorld(token)
    if(verified.owner!==true||verified.island!==room.api.island)return end(403)
    const m=[...room.rows.values()].find(x=>pilot(x.record))
-   return end(200,{online:room.loaded,onlineResidents:room.peers().length,configVersion:room.lifeConfig?.version??null,configFresh:Date.now()-(room.lifeGood??0)<=60000,mode:m?authority(m.record):null,status:m?.life?.state??'waiting',activity:m?.life?.activity??null,lod:room.peers().length?m?.life?.lod??3:3,position:m?.actor.position??null})
+   return end(200,{online:room.loaded,onlineResidents:room.peers().length,configVersion:room.lifeConfig?.version??null,configFresh:Date.now()-(room.lifeGood??0)<=60000,mode:m?authority(m.record):null,status:m?.life?.state??'waiting',activity:m?.life?.activity??null,lod:room.peers().length?m?.life?.lod??3:3,position:m?.actor.position??null,clip:m?.life?.clip??null,prop:m?.life?.prop??null,available:m?[...m.actionRows.values()].filter(r=>r.lifeOnly).map(r=>r.animationKey):[]})
   }
   if(req.url==='/npc-position'){
    const data=await room.positions.request(token,JSON.parse(raw))
