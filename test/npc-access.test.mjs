@@ -67,12 +67,14 @@ test('NPC-06 · diagnostic messages stay in ICC for owners and residents',()=>{
  }
 })
 
-test('DIALOGUE-01 · private, at most one static opening, no new Edge or Spirit calls',async t=>{
+test('DIALOGUE-01 · one public static opening, no new Edge or Spirit calls',async t=>{
  t.mock.timers.enable({apis:['setTimeout']})
  const {talks,start,m,frames,n}=fixture()
  await start()
  const s=talks.sessions.get(m),plan={greeting:'Ahoy!',greetingId:'00900000-0000-4000-8000-000000000001',delay:730}
  s.phase='CONVERSATION_ACTIVE';s.history=[]
+ const bubbles=[]
+ talks.speech={add:(...args)=>bubbles.push(args)}
  talks.spirit={effect(){assert.fail('Static greeting consumed Spirit')}}
  talks.edge=()=>assert.fail('Static timer called Edge')
  talks.scheduleGreeting(s,plan)
@@ -87,6 +89,7 @@ test('DIALOGUE-01 · private, at most one static opening, no new Edge or Spirit 
  talks.scheduleGreeting(s,plan)
  t.mock.timers.tick(5000)
  assert.deepEqual(s.history,[{side:'npc',text:'Ahoy!'}])
+ assert.deepEqual(bubbles,[[s,n.actor,'npc','Ahoy!','public']])
  assert.equal(n.users,1)
 })
 test('DIALOGUE-01 · first message, suspend, revoke, distance, end and silent plan all cancel',async t=>{
@@ -111,4 +114,23 @@ test('DIALOGUE-01 · first message, suspend, revoke, distance, end and silent pl
   assert.equal(s.delivered,undefined)
   assert.deepEqual(calls,action==='say'?['say']:[])
  }
+})
+
+test('SPEECH-01E.1 · stale private draft and old retries fail closed, restore stays participant-only',async()=>{
+ const {talks,start,m,p,frames}=fixture()
+ await start()
+ const s=talks.sessions.get(m),request='00900000-0000-4000-8000-000000000002'
+ s.phase='CONVERSATION_ACTIVE';s.history=[{side:'me',text:'Prior message'}]
+ p.offers.talk.session=s.id
+ talks.speech={add:()=>assert.fail('Replayed a private message')}
+ talks.say=()=>assert.fail('Admitted an outdated draft')
+ const draft={task:'say',session:s.id,request,text:'Prior message',retry:0}
+ await talks.command(p,{...draft,visibility:'private'})
+ assert.equal(frames.at(-1).event,'problem')
+ s.retry={id:request,text:draft.text,mode:'private'}
+ await talks.command(p,{...draft,retry:1})
+ assert.equal(frames.at(-1).event,'problem')
+ talks.resume(p)
+ assert.equal(frames.at(-1).event,'restore')
+ assert.deepEqual(frames.at(-1).history,s.history)
 })

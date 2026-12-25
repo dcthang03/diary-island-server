@@ -162,7 +162,7 @@ export class Talks{
    const turn=s.inflight
    // A successful edge admission is the earliest public display boundary.
    if(!extra.retry&&this.valid(s)&&this.near(s)&&!abort.signal.aborted)
-    this.speech?.add(s,s.m.actor,'resident',extra.text,turn.mode)
+    this.speech?.add(s,s.m.actor,'resident',extra.text,'public')
    let pending=''
    for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
     pending+=chunk
@@ -204,7 +204,7 @@ export class Talks{
    if(legacy)s.history.push({text:legacy,side:'npc'})
    this.state(s,accepted,{greeting:legacy||''})
    if(!legacy)this.scheduleGreeting(s,result)
-   else this.speech?.add(s,n.actor,'npc',legacy,'private')
+   else this.speech?.add(s,n.actor,'npc',legacy,'public')
    if(!s.suspended)void this.refresh(s.p)
   }catch(e){if(this.sessions.get(m)===s)this.end(m,this.error(s,e.message))}
  }
@@ -217,7 +217,7 @@ export class Talks{
    s.delivered=greetingId
    s.history.push({text:greeting,side:'npc'})
    this.private(s,'greeting',{greeting})
-   this.speech?.add(s,s.n.actor,'npc',greeting,'private')
+   this.speech?.add(s,s.n.actor,'npc',greeting,'public')
   },delay)
  }
  cancelGreeting(s){
@@ -225,8 +225,7 @@ export class Talks{
  }
  async say(s,b){
   this.cancelGreeting(s)
-  const mode=b.visibility==='public'&&this.speech?.cfg?.public?'public':'private'
-  const turn={mode,request:b.request,answer:'',abort:new AbortController()}
+  const turn={request:b.request,answer:'',abort:new AbortController()}
   if(!b.retry)s.history.push({side:'me',text:b.text})
   s.history=s.history.slice(-20)
   s.inflight=turn;s.last=Date.now()
@@ -237,13 +236,13 @@ export class Talks{
    await this.edge(s,'say',{place:whereabouts(this.world(),s.n.actor),request:b.request,text:b.text,retry:b.retry},turn.abort)
    s.history.push({side:'npc',text:turn.answer})
    if(!s.suspended&&this.valid(s)&&this.near(s)&&!turn.abort.signal.aborted)
-    this.speech?.add(s,s.n.actor,'npc',turn.answer,turn.mode)
+    this.speech?.add(s,s.n.actor,'npc',turn.answer,'public')
    this.spirit?.effect(s.m,'npc',b.request,(Date.now()-spiritAt)/1000)
    this.private(s,'done',{request:b.request})
   }catch(e){
    const cancelled=turn.abort.signal.aborted
    const retryable=!cancelled&&!b.retry&&e.message==='provider_rate'
-   if(retryable)s.retry={id:b.request,text:b.text,mode:turn.mode}
+   if(retryable)s.retry={id:b.request,text:b.text,publicOnly:true}
    this.private(s,'failure',{request:b.request,retryable,pause:!cancelled&&!['access','consent_required','insufficient','cooldown','duplicate','busy','cancelled'].includes(e.message),message:cancelled?'Đã hủy phản hồi.':this.error(s,e.message)})
    if(['access','paid_off'].includes(e.message))this.end(s.m,this.error(s,e.message))
   }finally{
@@ -301,12 +300,15 @@ export class Talks{
    if(s.inflight&&s.inflight.request===b.request)s.inflight.abort.abort()
    return
   }
+  // A stale client can still show a private composer. Never publish that draft
+  // or retry a pre-cutover request. Only a new turn can create a world event.
+  if((Object.hasOwn(b,'visibility')&&b.visibility!=='public')||(b.retry===1&&!s.retry?.publicOnly))
+   return fail(s.language==='en'?'Please update the game. Message not sent.':'Hãy cập nhật game. Tin nhắn chưa được gửi.')
   if(s.inflight||typeof b.request!=='string'||!uuid.test(b.request)||typeof b.text!=='string'||!b.text.trim()||b.text.length>1200||
      ![0,1].includes(b.retry)||(b.retry===1?(s.retry?.id!==b.request||s.retry?.text!==b.text):s.seen.has(b.request)))
    return fail('Tin nhắn trùng hoặc không hợp lệ.')
   // Giữ cửa sổ chống lặp cục bộ. SQL vẫn kiểm tra toàn bộ ID của phiên.
   if(s.seen.size>=300)s.seen.delete(s.seen.values().next().value)
-  if(b.retry&&s.retry.mode!=='public')b.visibility='private'
   s.seen.add(b.request);s.retry=null
   void this.say(s,b)
  }

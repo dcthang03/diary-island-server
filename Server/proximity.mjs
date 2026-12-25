@@ -75,7 +75,8 @@ export class Proximity{
   if((c.floor||area!==null||floor!==null||item.floor!==null)&&floor!==item.floor)return false
   const dx=a.position[0]-t.position[0],dy=a.position[1]-t.position[1]
   if(item.visibility==='public'&&Math.hypot(dx,dy)>c.distance)return false
-  if(!c.frustum)return true
+  // NPC conversations always require the observer to see the speaker.
+  if(!c.frustum&&!item.npcTalk)return true
   // Only CSS dimensions and an allowed stop are used while locked. Ignore
   // claims about the speaker's position, visibility, identity or distance.
   const cam=this.camera,day=this.phase?.(now)==='NIGHT'?'night':'day'
@@ -109,7 +110,7 @@ export class Proximity{
    }
    const startAt=Math.max(now,list.at(-1)?.expiresAt??0)
    const expiresAt=startAt+Math.max(c.minMs,Math.min(c.maxMs,Math.ceil(1000*Array.from(part).length/c.speed)))
-   list.push({actor,instance:actor.instanceId,parties,kind,text:part,visibility,startAt,expiresAt,
+   list.push({actor,instance:actor.instanceId,parties,npcTalk:!!session.m,kind,text:part,visibility,startAt,expiresAt,
     id:randomUUID(),conversation:session.speechId,interior:actor.interiorId??null,floor:actor.floorId??null,sent:new Set()})
   }
   if(list.length)this.queues.set(key,list)

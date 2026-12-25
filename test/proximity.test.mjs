@@ -66,26 +66,35 @@ test('Segment and time limits, bounded per-speaker queues, invalidation and debu
  assert.equal(feed.queues.size,0)
  assert.ok(field(1920,1080,3,camera).halfW>field(1920,1080,4,camera).halfW)
 })
-test('NPC AI streams only to initiator. One final bubble, no extra calls or Spirit. Private never reaches observer.',async t=>{
- const {a,b,npc,feed,world,dep}=setup()
+test('SPEECH-01E.1 · NPC transcripts stream only to the initiator, both speakers are public without observer charges',async t=>{
+ const {a,b,npc,feed,world,dep,other}=setup()
  const p=a.owner
  let calls=0,effects=0
  const talks=new Talks({...dep,speech:feed,world:()=>world,spirit:{effect:()=>effects++},actions:{clear(){}},project:{url:'https://fixture.invalid'}})
  talks.animate=()=>{};talks.valid=()=>true;talks.near=()=>true
- const s={m:a,n:npc,p,id:'session',seat:p.control,history:[],npc:'npc',settings:{},last:Date.now()}
+ const s={m:a,n:npc,p,id:'session',seat:p.control,history:[{side:'me',text:'Old private'}],npc:'npc',settings:{},last:Date.now()}
  talks.sessions.set(a,s)
  t.mock.method(globalThis,'fetch',async()=>{
   calls++
-  const parts=calls===1?['Only',' us.']:['Hello',' all.']
-  return new Response(parts.map(delta=>JSON.stringify({delta})+'\n').join('')+'{"done":true}\n')
+  return new Response(['Hello',' all.'].map(delta=>JSON.stringify({delta})+'\n').join('')+'{"done":true}\n')
  })
- for(const mode of ['private','public']){
-  const text=mode==='private'?'Secret':'Welcome'
-  await talks.say(s,{text,visibility:mode,retry:0,request:randomUUID()})
-  feed.tick(Date.now()+calls*100)
- }
- assert.equal(calls,2);assert.equal(effects,2)
+ // Stored resident chat defaults must not affect NPC interactions.
+ feed.cfg={...settings,mode:'private',private:false,frustum:false}
+ other.actor.position=[18,-1]
+ other.owner.lens.w=310
+ other.owner.lens.level=4
+ await talks.say(s,{text:'Welcome',retry:0,request:randomUUID()})
+ feed.tick(Date.now()+100)
+ assert.equal(calls,1);assert.equal(effects,1)
  assert.deepEqual(b.owner.out.map(e=>e.text).sort(),['Hello all.','Welcome'])
- assert.equal(p.out.filter(e=>e.event==='delta').length,4)
- assert.equal(p.out.filter(e=>e.type==='speech'&&e.kind==='npc').length,2)
+ assert.ok(b.owner.out.every(e=>e.type==='speech'&&e.visibility==='public'&&!e.participant))
+ assert.equal(other.owner.out.length,0)
+ assert.equal(p.out.filter(e=>e.event==='delta').length,2)
+ assert.equal(p.out.filter(e=>e.type==='speech'&&e.kind==='npc').length,1)
+ assert.ok(!JSON.stringify(b.owner.out).includes('Old private'))
+ feed.queues.clear()
+ feed.cfg={...settings,public:false,private:true}
+ await talks.say(s,{text:'Welcome again',retry:0,request:randomUUID()})
+ assert.equal(calls,2);assert.equal(effects,2)
+ assert.equal(feed.queues.size,0,'No private fallback when public bubbles are disabled')
 })
