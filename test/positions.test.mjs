@@ -12,7 +12,14 @@ test('04A · chuyển đúng lỗi ngân sách prompt từ Edge và giải phón
   await assert.rejects(talks.edge({p:{token:'fixture'}},op,{}),/^Error: prompt_budget$/)
   assert.equal(talks.tickets.size,0)
  }
- assert.equal(tagMessage({type:'npcTalk',message:'Prompt và ngữ cảnh vượt ngân sách token của model. ICC đã dừng trước khi gọi AI.'}).code,'prompt_budget')
+ assert.equal(tagMessage({type:'npcTalk',message:'Prompt và ngữ cảnh vượt ngân sách token của model. ICC đã dừng trước khi gọi AI.'}).code,'npc_pause')
+ for(const code of ['billing','api_key','provider_budget','model','connection','pricing']){
+  const safe=tagMessage({type:'npcTalk',code,final:true,text:'private',message:'private'})
+  assert.equal(safe.code,'npc_pause')
+  assert.equal(safe.text,safe.message)
+  assert.doesNotMatch(JSON.stringify(safe),/private|OpenAI|Claude/)
+ }
+ assert.equal(tagMessage({type:'npcTalk',code:'access',message:'access'}).code,'access')
 })
 
 test('04L · lưới đảo, va chạm, hoãn di chuyển và phục hồi',async()=>{

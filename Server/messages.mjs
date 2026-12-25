@@ -69,8 +69,15 @@ const messages={
  "chat_ended_notice": "Hội thoại đã kết thúc."
 }
 const codes=new Map(Object.entries(messages).map(([key,text])=>[text,key]))
+// Legacy adapters can still return localized diagnostic text. Keep those details in ICC.
+const privateReasons=new Set(["provider","connection","connection_rate","npc_rate","npc_daily","connection_daily","quota","pricing","per_call","npc_budget","connection_budget","provider_budget","global_budget","openai_quota","billing","api_key","model","provider_rate","permission","bad_request","parameters","prompt_budget","incomplete","output_limit","timeout","usage","accounting","endpoint","discovery"])
 export function tagMessage(payload){
  if(payload.type!=='social'&&payload.type!=='npcTalk')return payload
  const code=codes.get(payload.message??(payload.final?payload.text:null))
+ if(payload.type==='npcTalk'&&(privateReasons.has(code)||privateReasons.has(payload.code))){
+  const safe={...payload,code:'npc_pause',message:'Chúng ta nói chuyện tiếp sau nhé.'}
+  if(payload.final)safe.text=safe.message
+  return safe
+ }
  return code?{...payload,code}:payload
 }
