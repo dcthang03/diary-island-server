@@ -610,7 +610,7 @@ function allowRead(socket){
  return true
 }
 const verifyHttpRead=httpReadAuth(data.httpUser)
-const requireHttpReadAuth=process.env.REQUIRE_HTTP_READ_AUTH==='true'
+const requireHttpReadAuth=true
 const server=http.createServer(async(req,res)=>{
  const end=(status,body)=>{
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
