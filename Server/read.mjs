@@ -3,7 +3,7 @@ import {runtime} from './runtime.mjs'
 import {prepare} from '../Shared/world.mjs'
 export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
-const allowed=new Set(['POST /rest/v1/rpc/speech_manage','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/spirit_room','POST /rest/v1/rpc/npc_access_self','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/clock05_runtime','POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
+const allowed=new Set(['POST /rest/v1/rpc/speech_manage','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/spirit_room','POST /rest/v1/rpc/hud05_resume','POST /rest/v1/rpc/npc_access_self','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/clock05_runtime','POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
 function client(jwt){
  return createClient(cloud.url,cloud.publishableKey,{
@@ -74,7 +74,7 @@ export function watch(onMember,onHouse,onSettings,onCatalog,onNpcs=()=>{},onCloc
   .subscribe(status=>{if(status==='SUBSCRIBED'){onSettings();onNpcs();onClock();onSpeech()}})
  return ()=>db.removeChannel(channel)
 }
-export async function verify(token){
+export async function verify(token,joining=false){
  if(typeof token!=='string'||token.length>7000||!/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token))throw new Denied('expired')
  const api=client(token)
  const {data,error}=await api.auth.getUser(token)
@@ -98,7 +98,8 @@ export async function verify(token){
  const base=car.metadata?.appearanceId
  const model=['RES_M001','RES_F001'].includes(base)?base:'RES_M001'
  if(typeof r.display_name!=='string'||!r.display_name.trim()||r.display_name.includes('@')||[m.id,uid].includes(r.display_name))throw new Denied('name')
- return {uid,member:m.id,role:m.role,name:r.display_name,model,anchor:false,expiry,car,cid:car.characterId,instanceId,controller,revision}
+ const saved=joining&&controller==='Human'?await read(api.rpc('hud05_resume'),'resume'):null
+ return {uid,member:m.id,role:m.role,name:r.display_name,model,anchor:false,expiry,car,cid:car.characterId,instanceId,controller,revision,saved}
 }
 export async function wall(jwt,site){
  const data=await read(client(jwt).rpc('community_read',{p_island:island,p_view:'wall',p_target:site.remote.id,p_before:null,p_cursor:null}))

@@ -11,7 +11,7 @@ import portSignature from './fixtures/port-01.json' with {type:'json'}
 import signature from './fixtures/signature.json' with {type:'json'}
 
 const origin = 'https://island.example'
-const users = Object.fromEntries(['A','B','C','D','E','AI','Script','None','captain','pending','missing','outside'].map(k => [k,randomUUID()]))
+const users = Object.fromEntries(['A','B','C','D','E','AI','Script','None','captain','pending','missing','outside','exitTest'].map(k => [k,randomUUID()]))
 let child, base, endpoint, exited
 let output = ''
 async function until(check, timeout = 5000) {
@@ -102,7 +102,7 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   for (const path of ['/health','/healthz']) {
     const health = await fetch(base + path)
     assert.equal(health.status,200)
-    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPublicOnly:1,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+    assert.deepEqual(await health.json(),{ready:true,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
   }
   const response = await fetch(base + '/island',{headers:{origin}})
   assert.equal(response.headers.get('access-control-allow-origin'),origin)
@@ -120,6 +120,37 @@ test('health, map and all five NPC-4E2 grid signatures match without serving fil
   }
 })
 
+test('HUD-05 • save proof, retry, double click, second resident sees offline and position restored',async t=>{
+ const a=await join(t,'exitTest'),b=await join(t,'B'),mirror=await join(t,'exitTest')
+ const id=a.frame.own,find=(c,k=id)=>c.frame.people.find(r=>r[0]===k)
+ assert.equal((await a.next('frame')).characterExit,1)
+ assert.equal(mirror.frame.active,false)
+ mirror.command('characterExit')
+ assert.equal((await mirror.next('characterExit')).saved,false)
+ a.command('characterExit',{balance:999,energy:100,x:5})
+ assert.equal((await a.next('characterExit')).saved,false)
+ const first=find(a)[4]
+ a.command('point',{goal:[first+10,find(a)[5]]})
+ await until(()=>find(b)[12]==='walk'&&Math.abs(find(b)[4]-first)>.1)
+ const request=a.command('characterExit')
+ a.send(request)
+ await until(()=>a.events.some(f=>f.type==='characterExit'&&f.seq===request.seq&&!f.saved))
+ assert.equal(b.frame.online,2)
+ await until(()=>find(b)[12]==='walk')
+ a.command('cancel',{cmd:find(a)[10],rev:find(a)[11]})
+ await until(()=>find(b)[12]==='idle')
+ const last=find(b).slice(4,7)
+ const again=a.command('characterExit')
+ await until(()=>a.events.some(f=>f.type==='characterExit'&&f.seq===again.seq&&f.saved))
+ await until(()=>!find(b)&&b.frame.online===1&&mirror.ws.readyState===3)
+ assert.equal(a.events.filter(f=>f.type==='characterExit'&&f.saved).length,1)
+ assert.ok(mirror.events.some(e=>e.type==='characterOffline'))
+ assert.ok(!b.events.some(e=>e.type==='characterExit'))
+ const back=await join(t,'exitTest')
+ assert.deepEqual(find(back,back.frame.own).slice(4,7),last)
+ assert.equal(find(back,back.frame.own)[12],'idle')
+ await logout(back,b)
+})
 test('upgrade requires the configured origin and the exact path', async () => {
   for (const [url,source] of [[endpoint,undefined],[endpoint,'https://other.example'],[endpoint + '?extra=1',origin]]) {
     const socket = new WebSocket(url,{origin:source})
@@ -609,4 +640,26 @@ test('PORT-01 · two WebSockets cross the former office without a position corre
  assert.ok(matches>3)
  assert.deepEqual(row(a).slice(4,7),row(b).slice(4,7))
  await logout(a,b)
+})
+
+test('HUD-05 • owner and manager save with the same receipt as a resident',async t=>{
+ for(const name of ['captain','B']){
+  const peer=await join(t,name)
+  const done=once(peer.ws,'close')
+  peer.command('characterExit')
+  assert.equal((await peer.next('characterExit')).saved,true)
+  await done
+ }
+})
+test('HUD-05 • interrupted transport removes online presence, grace then expires, no phantom actor',async t=>{
+ const watcher=await join(t,'C'),a=await join(t,'D')
+ const id=a.frame.own
+ await until(()=>watcher.frame.online===2)
+ a.ws.terminate()
+ await until(()=>watcher.frame.online===1)
+ await until(()=>!watcher.frame.people.some(row=>row[0]===id),14000)
+ const back=await join(t,'D')
+ assert.notEqual(id,back.frame.own)
+ assert.equal(back.frame.active,true)
+ await logout(back,watcher)
 })

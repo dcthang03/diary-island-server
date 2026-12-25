@@ -1,6 +1,7 @@
 import {clips} from './actions.mjs'
 import {randomUUID} from 'node:crypto'
-const instances=new Map()
+const instances=new Map(),progress=new Map()
+let failFirst=true
 // Loaded by the test runner in the child process. Never connects to Supabase.
 import demo from './demo.cjs'
 
@@ -59,13 +60,21 @@ globalThis.fetch = async (uri, options) => {
   const role = name === 'captain' ? 'owner' : name === 'B' ? 'manager' : 'resident'
   const profile = {user_id:id, membership_id:membership, display_name:'Guest ' + name}
   switch (route) {
+    case 'POST /rest/v1/rpc/hud05_resume': return reply(progress.get(id)??null)
     case 'POST /rest/v1/rpc/spirit_room': {
       const ticket=JSON.parse(options.body).p_ticket
       const result=await localFetch('http://127.0.0.1:'+process.env.PORT+'/spirit-ticket',{
        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket,user:id})
       })
-      if(result.status!==200||(await result.json()).member!==membership)return reply({},403)
-      return reply({version:1,energy:66,band:{id:'Comfortable',speed:1,playback:1,walking:true,running:true,interactions:true},
+      if(result.status!==200)return reply({},403)
+      const proof=await result.json()
+      if(proof.member!==membership||proof.character.instance!==instances.get(id))return reply({},403)
+      if(proof.leave&&name==='exitTest'){
+       await new Promise(r=>setTimeout(r,90))
+       if(failFirst){failFirst=false;return reply({},503)}
+       progress.set(id,proof.character)
+      }
+      return reply({characterSaved:proof.leave?ticket:undefined,version:1,energy:66,band:{id:'Comfortable',speed:1,playback:1,walking:true,running:true,interactions:true},
        config:{rules:{},reservoir:{enabled:true}},houses:[]})
     }
     case 'POST /rest/v1/rpc/npc_access_self':

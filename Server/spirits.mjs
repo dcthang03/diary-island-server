@@ -12,6 +12,12 @@ export function activity(m){
  if(m.spirit?.home?.inside)return 'home'
  return !a.trip||a.trip.pending||a.wait?'idle':a.trip.run?'running':'walking'
 }
+// Issued only by the room. Neither balances nor coordinates are accepted from WebSocket commands.
+function checkpoint(m){
+ const a=m.actor
+ return {instance:m.instanceId,x:a.position[0],y:a.position[1],direction:a.direction,
+  activity:activity(m),at:Date.now()}
+}
 export class SpiritRoom{
  tickets=new Map()
  constructor(deps){Object.assign(this,deps)}
@@ -38,8 +44,10 @@ export class SpiritRoom{
  leave(m){
   const x=m?.spirit
   if(!x)return
+  x.final=checkpoint(m)
   x.token=x.p.token;this.clear(x);delete m.spirit
   applySpirit(m.actor,null)
+  if(x.saved)return
   x.leaving=true
   if(!x.busy)void this.flush(x)
  }
@@ -102,6 +110,7 @@ export class SpiritRoom{
    let x=m.spirit
    if(!x)x=m.spirit={m,p,seat:p.control,moves:[],events:[],due:0,last:0,lastCommand:0}
    if(!this.valid(x)){this.leave(m);continue}
+   if(m.departing)continue
    const a=m.actor,h=x.home
    if(a.trip&&a.spiritBand?.walking===false)this.world().stop(a)
    else if(a.trip?.run&&a.spiritBand?.running===false)a.trip.run=false
@@ -130,17 +139,34 @@ export class SpiritRoom{
    if(now>=x.due&&!x.busy)void this.flush(x)
   }
  }
- async flush(x,job){
+ async saveExit(m,frame){
+  const x=m.spirit
+  if(!x||!this.valid(x))return false
+  if(x.busy)await x.pending
+  if(!this.valid(x)||x.busy||x.leaving||m.departing!==frame)return false
+  frame.at=Date.now()
+  const ok=await this.flush(x,null,frame)
+  if(!ok||!this.valid(x))return false
+  x.saved=true
+  return true
+ }
+ checkpoint(m){return checkpoint(m)}
+ flush(x,job,exit){
+  return x.pending=this.commit(x,job,exit)
+ }
+ async commit(x,job,exit){
   const {m,p}=x,leave=!!x.leaving
   if(leave&&!x.snapshot&&!x.moves.length)return
   if(!p.token&&!x.token)return
   x.busy=true;x.last=Date.now();x.due=x.last+30000
-  const ticket=randomUUID(),entry={x,job,leave,until:x.last+9000}
+  const ticket=randomUUID(),entry={x,job,leave,exit,until:x.last+9000}
   this.tickets.set(ticket,entry)
   try{
    const result=await this.sync((leave?x.token:p.token),ticket)
    if(!entry.claimed||!result?.band)throw Error('Spirit proof')
+   if(exit&&result.characterSaved!==ticket)throw Error('Missing save receipt')
    x.moves.splice(0,entry.moves);x.events.splice(0,entry.events)
+   if(exit)return true
    if(!this.valid(x))return
    if(job&&x.home?.job===job)x.home.job=null
    if(x.home&&(!result.houses.some(h=>h.house===x.home.house&&h.revision===x.home.revision)||x.snapshot?.version!==result.version))this.clear(x)
@@ -157,6 +183,7 @@ export class SpiritRoom{
    this.tell(x,result.error,job&&!result.error?job.task:null)
   }catch{
    x.due=Date.now()+8000
+   if(exit)return false
    if(job&&x.home?.job===job)x.home.job=null
    if(job||!x.snapshot&&!leave)this.tell(x,'unavailable')
   }finally{
@@ -173,9 +200,11 @@ export class SpiritRoom{
    const {ticket,user}=JSON.parse(raw),entry=this.tickets.get(ticket)
    if(!entry||entry.until<Date.now()||entry.x.m.uid!==user)return end(403)
    this.tickets.delete(ticket)
-   const {x,job,leave}=entry,{m,home}=x
+   const {x,job,leave,exit}=entry,{m,home}=x
+   if(exit&&m.departing!==exit)return end(403)
    if(leave?m.spirit!=null:!this.valid(x))return end(403)
-   const body={member:m.id,moves:x.moves.slice(),events:x.events.slice(),leave}
+   const body={member:m.id,moves:x.moves.slice(),events:x.events.slice(),leave:leave||!!exit,
+    character:exit||x.final||checkpoint(m)}
    if(job){
     if(job.task==='primary')Object.assign(body,job)
     else{

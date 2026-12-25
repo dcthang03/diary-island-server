@@ -271,7 +271,7 @@ export class Talks{
    if(!offer?.allowed)return fail(errors[offer?.error]||errors.access)
    if(offer.billing==='PAID'&&(b.offer!==offer.price.version||!/[1-9]/.test(offer.available)))
     return fail(b.offer!==offer.price.version?errors.consent_required:errors.insufficient)
-   if(this.sessions.has(m)||m.meeting||m.action||!p.outdoors||!this.human(m)||p.map!==this.world()?.map.version||
+   if(m.departing||this.sessions.has(m)||m.meeting||m.action||!p.outdoors||!this.human(m)||p.map!==this.world()?.map.version||
       this.room()?.rows.get(n.record.id)!==n||
       !n.record.talk||n.record.takeover)return fail(errors.unavailable)
    if((b.targetInstance!==undefined||b.targetVersion!==undefined)&&
@@ -312,7 +312,7 @@ export class Talks{
   s.seen.add(b.request);s.retry=null
   void this.say(s,b)
  }
- end(m,message=''){
+ end(m,message='',committed=false){
   const s=this.sessions.get(m)
   if(!s)return
   const {n}=s
@@ -330,7 +330,7 @@ export class Talks{
   }
   this.actions.clear(m)
   this.state(s,'IDLE')
-  if(s.opening)void s.opening.then(()=>this.edge(s,'close')).catch(()=>{})
+  if(s.opening&&!committed)void s.opening.then(()=>this.edge(s,'close',s.suspended||m.departing?{departure:true}:{})).catch(()=>{})
  }
  suspend(m){
   const s=this.sessions.get(m)
@@ -349,7 +349,7 @@ export class Talks{
  }
  step(now){
   for(const [m,s] of this.sessions){
-   if(s.suspended&&now<s.suspended)continue
+   if(m.departing||s.suspended&&now<s.suspended)continue
    if(!this.valid(s)){this.end(m,'Phiên điều khiển đã thay đổi.');continue}
    if(!s.nextAccess||s.nextAccess<=now){
     s.nextAccess=now+5000

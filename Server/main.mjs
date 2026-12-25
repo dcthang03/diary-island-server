@@ -192,7 +192,7 @@ function publish(single=null,full=false){
    f.npcTalk=active&&Object.values(f.npcAccess).some(x=>x.allowed)
    p.sentOffers=p.offers;p.sentActive=active
   }
-  if(full){f.spirit=1;f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="PORT-01";announce()}
+  if(full){f.characterExit=1;f.spirit=1;f.hud=2;f.pace=1;f.chatPayments=chatPayments;f.face=true;f.social=true;f.pointNow=true;f.serverVersion="PORT-01";announce()}
   p.sentConfig=configVersion
   send(p,f)
   if(full)speech.settings(p)
@@ -263,6 +263,14 @@ function attach(p,u,revision){
   const n=++rank
   m={uid:u.uid,id:u.member,rank:n,idInRoom:'r'+n,owner:null}
   m.actor=world.add(m.idInRoom,n,{name:u.name,model:u.model,anchor:false})
+  // Never replay travel, meetings or actions from a previous session.
+  const saved=u.saved
+  if(saved?.instance===u.instanceId&&[saved.x,saved.y].every(v=>Number.isFinite(v)&&Math.abs(v)<384)&&
+     Number.isInteger(saved.direction)&&saved.direction>=0&&saved.direction<m.actor.directionCount){
+   const point=[saved.x,saved.y]
+   if(world.free(point,m.actor))m.actor.position=point
+   m.actor.direction=saved.direction
+  }
   members.set(m.id,m)
  }else if(m.actor.appearanceId!==u.model){
   model(m.actor,u.model)
@@ -296,13 +304,13 @@ function pause(p){
  send(p,{type:'checking'})
 }
 async function check(p,token,force=false){
- if(p.closed||p.checking||!ready||draining)return
+ if(p.closed||p.checking||p.m?.departing||!ready||draining)return
  let timeout
  p.checking=true
  const before=p.m,revision=carRevision
  if(force&&before)pause(p)
  try{
-  const u=await Promise.race([data.verify(token),new Promise((_,bad)=>{timeout=setTimeout(()=>bad(Error('timeout')),12000).unref()})])
+  const u=await Promise.race([data.verify(token,!before),new Promise((_,bad)=>{timeout=setTimeout(()=>bad(Error('timeout')),12000).unref()})])
   if(p.closed||p.pending||draining)return
   if(before&&(u.uid!==before.uid||u.member!==before.id))return deny(p,'changed')
   if(!ready)return deny(p,'network',false)
@@ -390,11 +398,55 @@ function startWatching(){
  if(draining||watchStop)return
  watchStop=data.watch(refreshMembers,()=>{clearTimeout(watchTimer);watchTimer=setTimeout(()=>reload(),1200)},refreshSettings,catalogChanged,refreshNpcs,()=>clock.hint(),()=>spirit.hint(),speechHint)
 }
+// One exit per controlling seat. The database commits the server snapshot, Spirit
+// settlement and any NPC close together before the last frame is acknowledged.
+async function exitCharacter(p,b){
+ const m=p.m,seat=p.control
+ const receipt=saved=>send(p,{type:'characterExit',seat,seq:b.seq,saved})
+ if(m.owner!==p||!human(m)||m.departing||!m.spirit||p.checking||
+   Object.keys(b).some(k=>!['op','map','epoch','id','seq','seat'].includes(k)))return receipt(false)
+ const frame=m.departing=spirit.checkpoint(m)
+ const chat=m.chat,trip=m.actor.trip,command=m.actor.command,map=world.map
+ if(chat)talks.cancelGreeting(chat)
+ // Pause the route at the position being saved. Dispose of it only on success.
+ if(trip){m.actor.trip=null;dirty=true}
+ try{
+  if(chat?.opening){
+   await chat.opening
+   if(m.chat===chat)frame.dialog={session:chat.id,npc:chat.npc,delivered:chat.delivered}
+  }
+  if(!connected(p,Date.now())||p.control!==seat||m.owner!==p||!await spirit.saveExit(m,frame))
+   throw Error('Save not confirmed')
+  world.stop(m.actor)
+  talks.end(m,'',true)
+  // Park other observer sockets for this character before detach can promote one.
+  for(const q of peers)if(q!==p&&q.m===m){
+   send(q,{type:'characterOffline',seat:q.control})
+   q.closed=true;detach(q,true);q.ws.close(1000)
+  }
+  p.closed=true
+  detach(p,true)
+  publish()
+  receipt(true)
+  p.ws.close(1000)
+ }catch{
+  if(!p.closed&&p.m===m&&p.control===seat){
+   if(trip&&world.map===map&&!m.actor.trip&&m.actor.command===command&&human(m)&&m.actor.spiritBand?.walking!==false){
+    m.actor.trip=trip
+    dirty=true
+   }
+   receipt(false)
+  }
+ }finally{
+  if(m.departing===frame)delete m.departing
+ }
+}
 function receive(p,b){
  if(p.closed)return
  const now=Date.now()
  p.allow=Math.min(30,p.allow+(now-p.time)*.015);p.time=now
  if(--p.allow<0||!b||Array.isArray(b)||typeof b!=='object')return deny(p,'format',false)
+ if(p.m?.departing&&p.m.owner===p&&['auth','logout','ready','sync'].includes(b.op))return
  if(b.op==='auth'&&typeof b.token==='string'&&b.token.length>0&&Object.keys(b).length===2){
   if(!ready)return deny(p,'network',false)
   if(p.authAt&&now-p.authAt<1000)return deny(p,'rate',false)
@@ -447,6 +499,8 @@ function receive(p,b){
  if(!Number.isSafeInteger(b.seq)||b.seq!==p.seq+1)return reject('order')
  p.seq=b.seq
  if(b.op==='carSwitch'||a.npc||a===world.captain||members.get(m.id)!==m||a.instanceId!==m.instanceId||m.uid!==p.uid)return reject('readonly')
+ if(b.op==='characterExit')return void exitCharacter(p,b)
+ if(m.departing)return reject('busy')
  if(b.op==='spirit')return spirit.command(p,b,now)
  if(m.owner===p){
   const band=a.spiritBand
@@ -588,7 +642,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPublicOnly:1,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/clock05-fingerprint')return end(200,fingerprint)
