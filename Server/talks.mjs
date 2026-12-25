@@ -5,7 +5,23 @@ import {nearby,face} from './rendezvous.mjs'
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 const fields={start:['offer','target','language','targetInstance','targetVersion'],end:['session'],say:['session','request','text','retry'],cancel:['session','request']}
 const accepted='CONVERSATION_ACTIVE'
+// Only safe categories are sent to residents. Keep keys, identifiers, limits and USD inside ICC.
+const hints={
+ personal_locked:['Quyền dùng AI của bạn đang bị khóa.','Your AI access is locked.'],
+ personal_unconfigured:['Bạn chưa được cấp Personal Spirit.','Personal Spirit is not configured.'],
+ public_locked:['Public Spirit đang tạm khóa.','Public Spirit is locked.'],
+ public_unconfigured:['NPC chưa được cấp Public Spirit.','Public Spirit is not configured.'],
+ personal_spirit_exhausted:['Personal Spirit của bạn đã cạn.','Your Personal Spirit is empty.'],
+ personal_insufficient:['Personal Spirit còn lại không đủ cho lượt này.','Not enough Personal Spirit for this turn.'],
+ npc_daily_token_limit:['Public Spirit hôm nay không đủ. Hẹn gặp lại sau nhé.','Not enough daily Public Spirit. Please come back later.'],
+ npc_monthly_token_limit:['Public Spirit tháng này không đủ.','Not enough monthly Public Spirit.'],
+ reservation_pending:['Spirit đang được giữ cho lượt khác.','Spirit is reserved for another turn.'],
+ usage_reconciliation_pending:['Lượt trước đang chờ đối soát.','Previous usage is pending reconciliation.'],
+ npc_daily_budget_exceeded:['Đã đạt giới hạn ngân sách AI trong ngày.','Daily AI budget reached.'],
+ npc_monthly_budget_exceeded:['Đã đạt giới hạn ngân sách AI trong tháng.','Monthly AI budget reached.']
+}
 const errors={
+ ...hints,
  "access":"Dịch vụ hội thoại chưa khả dụng cho bạn.",
  "paid_off":"Dịch vụ trả phí chưa khả dụng.",
  "consent_required":"Giá đã thay đổi. Vui lòng xác nhận lại trước khi gửi.",
@@ -64,6 +80,15 @@ export class Talks{
  }
  error(s,reason){
   // Chẩn đoán kỹ thuật chỉ có trong ICC, kể cả khi Owner chơi trên đảo.
+  const en=/^en(?:-|$)/i.test(s.language||'')
+  if(Object.hasOwn(hints,reason))return hints[reason][en?1:0]
+  if(/budget$|^per_call$/.test(reason)&&reason!=='prompt_budget')
+   return en?'Sorry, the AI budget is unavailable. Please talk later.':'Xin lỗi, ngân sách AI không đủ cho lượt này.'
+  if(['api_key','model','billing','provider_rate','openai_quota','provider','timeout','permission'].includes(reason)){
+   const vi=reason==='timeout'?'Phản hồi quá thời gian, đang kiểm tra lượt dùng.':
+    reason==='provider_rate'?'Dịch vụ AI đang giới hạn tốc độ.':'Dịch vụ AI bên ngoài tạm thời không khả dụng.'
+   return en?'Sorry, the AI service is unavailable. Please talk later.':'Xin lỗi, '+vi
+  }
   if(['access','insufficient','consent_required','cooldown','duplicate','busy','cancelled'].includes(reason))return errors[reason]
   return /^en(?:-|$)/i.test(s.language||'')?"I'm sorry, I can't chat right now. Let's talk later.":
    'Xin lỗi, lúc này tôi chưa thể tiếp tục trò chuyện. Chúng ta nói chuyện tiếp sau nhé.'
@@ -196,7 +221,7 @@ export class Talks{
    this.private(s,'done',{request:b.request})
   }catch(e){
    const cancelled=turn.abort.signal.aborted
-   const retryable=!cancelled&&!b.retry&&['provider','provider_rate','timeout','incomplete'].includes(e.message)
+   const retryable=!cancelled&&!b.retry&&e.message==='provider_rate'
    if(retryable)s.retry={id:b.request,text:b.text}
    this.private(s,'failure',{request:b.request,retryable,pause:!cancelled&&!['access','consent_required','insufficient','cooldown','duplicate','busy','cancelled'].includes(e.message),message:cancelled?'Đã hủy phản hồi.':this.error(s,e.message)})
    if(['access','paid_off'].includes(e.message))this.end(s.m,this.error(s,e.message))
