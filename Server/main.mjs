@@ -643,7 +643,7 @@ const server=http.createServer(async(req,res)=>{
   },()=>end(403))
  }
  if(req.url==='/npc-ticket'&&hosts.has(req.headers.host)&&!draining&&ready)return void talks.claim(req,end)
- if((req.url==='/npc-control'||req.url==='/npc-position')&&hosts.has(req.headers.host)&&!draining&&ready)return void handleNpc(req,res,npcs,end,allowRead)
+ if((req.url==='/npc-control'||req.url==='/npc-position'||req.url==='/npc-life-status')&&hosts.has(req.headers.host)&&!draining&&ready)return void handleNpc(req,res,npcs,end,allowRead)
  const readPath=req.url.split('?',1)[0]
  if(protectedReadPaths.has(readPath)){
   if(!hosts.has(req.headers.host))return end(403)

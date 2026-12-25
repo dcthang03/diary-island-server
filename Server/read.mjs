@@ -4,7 +4,7 @@ import {runtimeSession} from './runtime-session.mjs'
 import {prepare} from '../Shared/world.mjs'
 export const config=runtime(process.env)
 const {project:cloud,allowedUsers}=config
-const allowed=new Set(['POST /rest/v1/rpc/speech_manage','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/spirit_room','POST /rest/v1/rpc/hud05_resume','POST /rest/v1/rpc/npc_access_self','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/clock05_runtime','POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
+const allowed=new Set(['POST /rest/v1/rpc/npc_life_runtime01','POST /rest/v1/rpc/speech_manage','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/spirit_room','POST /rest/v1/rpc/hud05_resume','POST /rest/v1/rpc/npc_access_self','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/clock05_runtime','POST /rest/v1/rpc/npc_runtime','POST /rest/v1/rpc/npc_command_guard','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/community_read','GET /auth/v1/user','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','GET /rest/v1/island_members','POST /rest/v1/rpc/my_residence','POST /rest/v1/rpc/car_my_instance'])
 export function permitted(u,method){return u.origin===cloud.url&&allowed.has(method+' '+u.pathname)}
 const runtimeAllowed=new Set(['POST /rest/v1/rpc/auth_edge_transport_key','GET /rest/v1/islands','GET /rest/v1/houses','GET /rest/v1/house_models','POST /rest/v1/rpc/icc_runtime','POST /rest/v1/rpc/island_clock_runtime','POST /rest/v1/rpc/speech_runtime','POST /rest/v1/rpc/clock05_runtime','POST /auth/v1/token'])
 function client(jwt,background=false){
@@ -119,6 +119,7 @@ export async function wall(jwt,site){
 }
 
 export const npcAccess=jwt=>read(client(jwt).rpc('npc_access_self'),'access')
+export const npcLife=jwt=>read(client(jwt).rpc('npc_life_runtime01'),'npc-life')
 export const npcWorld=jwt=>read(client(jwt).rpc('npc_runtime'),'npc')
 export const guardNpc=(jwt,b)=>read(client(jwt).rpc('npc_command_guard',{
  p_npc:b.id,p_version:b.version,p_action:b.action.type

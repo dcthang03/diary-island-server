@@ -1,6 +1,9 @@
+import {onDeck} from '../Shared/world.mjs'
+import {pilot,lifeTick} from './life.mjs'
 import {configure} from './settings.mjs'
 
 // Chỉ xử lý ý định. Tọa độ thực tế luôn do World và lưới điều hướng quyết định.
+const lifeAnchors=Object.fromEntries(Object.entries({home:[22,65],sea:[-67,61],office:[-37,61],cafe:[-45,56],park:[-15,51],sunset:[-73,66]}).map(([k,p])=>[k,onDeck(p)]))
 const steps=new Set(['Walk','Run','MoveToLocation'])
 const point=p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isFinite(x)&&Math.abs(x)<384)
 const usable=c=>c?.visibility==='members'&&c.status==='published'&&['idle','walk','run'].every(key=>
@@ -21,7 +24,13 @@ export class NpcRoom{
  async refresh(token){
   if(!token||this.busy){if(this.busy)this.again=true;return}
   this.busy=true
-  try{this.apply(await this.api.npcWorld(token))}catch{
+  try{
+   const [npc,life]=await Promise.all([this.api.npcWorld(token),Promise.resolve().then(()=>this.api.npcLife(token)).catch(()=>null)])
+   this.apply(npc)
+   if(life?.island===this.api.island&&Number.isSafeInteger(life.version)&&Array.isArray(life.schedule)&&life.schedule.length&&life.anchors){
+    if(!this.lifeConfig||life.version>=this.lifeConfig.version){this.lifeConfig=life;this.lifeGood=Date.now()}
+   }
+  }catch{
    // Không xóa cá thể hoặc làm rớt phiên người chơi khi RPC tạm gián đoạn.
   }finally{
    this.busy=false
@@ -64,7 +73,7 @@ export class NpcRoom{
    }
    const a=m.actor,old=m.record
    if(old&&(authority(old)!==authority(n)||old.asset!==n.asset||JSON.stringify(n.script)!==JSON.stringify(old.script))){
-    this.actions.clear(m);w.stop(a);m.index=0;m.due=0
+    this.actions.clear(m);w.stop(a);m.index=0;m.due=0;delete m.life
    }
    m.record=n
    a.npc=n;a.instanceId=n.instanceId;a.displayName=n.name;a.characterId=n.asset;a.car=car
@@ -87,6 +96,7 @@ export class NpcRoom{
    const n=m.record
    instances[m.actor.id]={instanceId:n.instanceId,characterId:n.asset,npcId:n.id,occupation:n.occupation,
     talkReady:!!n.talk,talkBusy:!!(m.pendingPoint&&!m.positionError||m.action&&!m.users)||(m.users||0)>=(n.talk?.max??1),
+    ...(pilot(n)&&m.life?{life:{state:m.life.state,activity:m.life.activity??null,lod:m.life.lod??3}}:{}),
     controlMode:n.mode,version:n.version,controller:authority(n)==='MANUAL'?'Human':n.mode==='SCRIPTED'?'Script':'AI'}
   }
  }
@@ -130,6 +140,11 @@ export class NpcRoom{
   if(!live.length||!this.loaded||now-this.lastGood>60000)return
   for(const m of this.rows.values()){
    const n=m.record
+   if(pilot(n)&&(this.lifeConfig?.enabled||m.life)){
+    const cfg=now-(this.lifeGood??0)<=60000?this.lifeConfig:null
+    lifeTick(m,this.world,cfg,now,live,authority(n),lifeAnchors,this.changed)
+    if(this.lifeConfig?.enabled)continue
+   }
    if(m.users||m.due>now||m.actor.trip)continue
    if(authority(n)==='SCRIPTED'&&n.script.length){
     const step=n.script[m.index++%n.script.length]
@@ -154,6 +169,12 @@ export async function handleNpc(req,res,room,end,allow){
  try{
   let raw=''
   for await(const chunk of req){raw+=chunk;if(raw.length>4096)return end(413)}
+  if(req.url==='/npc-life-status'){
+   const verified=await room.api.npcWorld(token)
+   if(verified.owner!==true||verified.island!==room.api.island)return end(403)
+   const m=[...room.rows.values()].find(x=>pilot(x.record))
+   return end(200,{online:room.loaded,onlineResidents:room.peers().length,configVersion:room.lifeConfig?.version??null,configFresh:Date.now()-(room.lifeGood??0)<=60000,mode:m?authority(m.record):null,status:m?.life?.state??'waiting',activity:m?.life?.activity??null,lod:room.peers().length?m?.life?.lod??3:3,position:m?.actor.position??null})
+  }
   if(req.url==='/npc-position'){
    const data=await room.positions.request(token,JSON.parse(raw))
    return end(data.ok?200:409,data)
