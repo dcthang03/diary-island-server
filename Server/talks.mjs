@@ -178,7 +178,7 @@ export class Talks{
      if(event.error)throw Error(Object.hasOwn(errors,event.error)?event.error:'provider')
      if(event.done)return
      if(typeof event.delta!=='string')throw Error('provider')
-     if(!turn.started){turn.started=true;if(!s.ambient){this.actions.clear(s.m);this.animate(s.n)}}
+     if(!turn.started){turn.started=true;if(!s.ambient){this.actions.clear(s.m);this.animate(s.m,'listen');if(s.n.action?.animationKey==='listen')this.actions.clear(s.n);this.animate(s.n)}}
      turn.answer+=event.delta
      this.private(s,'delta',{request:extra.request,delta:event.delta})
     }
@@ -186,8 +186,8 @@ export class Talks{
    throw Error('provider')
   }finally{this.tickets.delete(ticket)}
  }
- animate(m){
-  const row=[...m.actionRows.values()].find(r=>r.animationKey==='talk')
+ animate(m,key='talk'){
+  const row=[...m.actionRows.values()].find(r=>r.animationKey===key)
   if(row&&!m.action)this.actions.start(m,row,Date.now())
  }
  async accept(s){
@@ -234,7 +234,7 @@ export class Talks{
   if(!b.retry)s.history.push({side:'me',text:b.text})
   s.history=s.history.slice(-20)
   s.inflight=turn;s.last=Date.now()
-  if(!s.ambient){this.actions.clear(s.n);this.animate(s.m)}
+  if(!s.ambient){this.actions.clear(s.n);this.animate(s.m);this.animate(s.n,'listen')}
   const spiritAt=Date.now()
   this.private(s,'thinking',{request:b.request})
   try{

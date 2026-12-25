@@ -710,7 +710,7 @@ const server=http.createServer(async(req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'PORT-01',houseEnter:1,spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,localSocial:1,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'PORT-01',houseEnter:1,spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,localSocial:1,lifeActions:2,speech:1,npcPublicOnly:1,npcPosition:1,characterExit:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/clock05-fingerprint'){

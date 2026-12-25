@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {actionCatalog,ActionRoom} from '../Server/actions.mjs'
-import {lifeTick} from '../Server/life.mjs'
+import {lifeTick,scheduled} from '../Server/life.mjs'
 import {lifeOwned,cancelLife,performLife} from '../Server/life-actions.mjs'
 import {clips} from './fixtures/actions.mjs'
 const mk=(key,loop=false)=>({...clips('test')[3],animationId:'test_'+key,animationKey:key,animationCategory:'transition',loop})
 const slot={minute:0,id:'reading',label:'Read',anchor:'home',jitter:0,chance:100}
 const now=Date.parse('2026-12-25T10:00:00Z')
 function setup(){
- const car={characterId:'test',assetVersion:3,status:'published',visibility:'members',animations:[...clips('test'),mk('sit_down'),mk('read_start'),mk('read_idle',true),mk('read_turn_page'),mk('read_end'),mk('sit_up')]}
+ const car={characterId:'test',assetVersion:3,status:'published',visibility:'members',animations:[...clips('test'),mk('sit_down'),mk('read_start'),mk('read_idle',true),mk('read_loop',true),mk('sit_idle',true),mk('read_turn_page'),mk('read_end'),mk('sit_up')]}
  const actor={id:'npc',characterId:'test',instanceId:'i',position:[0,0],direction:0,car}
  const m={actor,record:{id:'npc_001'},instanceId:'i'}
  const live=[{actor:{position:[0,0]}}],w={nav:{walkable:()=>true},grid:{safe:()=>true},free:()=>true,stop(a){delete a.trip},request(a,p){a.trip={p};return true}}
@@ -58,4 +58,20 @@ test('unsafe anchor never starts clip and manual cancels immediately',()=>{
  w.grid.safe=()=>false;tick(now);assert(!m.action);assert.equal(m.life.state,'blocked')
  w.grid.safe=()=>true;tick(now+31000);assert(lifeOwned(m))
  tick(now+32000,undefined,'MANUAL');assert(!lifeOwned(m));assert.equal(m.life.state,'manual')
+})
+
+test('CF-ANIM-11: chỉ áp lịch với NPC đã gán, đủ chuỗi và điểm trống',()=>{
+ assert(scheduled({asset:'T_Pose_Worker'}));assert(scheduled({asset:'The_Rugged_Foreman'}))
+ assert(!scheduled({id:'npc_002',asset:'unrelated'}))
+ for(const key of ['sit_down','sit_idle','sit_up','read_start','read_loop','read_idle','read_turn_page','read_end']){
+  const {m,car,room,tick}=setup()
+  tick(now);tick(now+600);tick(now+1200);tick(now+15000)
+  assert.equal(m.action.animationKey,'read_loop')
+  car.animations.find(a=>a.animationKey===key).enabled=false
+  room.catalog(m);tick(now+15500)
+  assert.equal(m.life.clip,'missing_clip');assert(!m.action);assert(!m.lifeSequence)
+ }
+ const {w,tick,m,anchor}=setup()
+ w.free=()=>false;tick(now);assert(!m.action);assert.equal(m.life.state,'occupied')
+ w.free=()=>true;anchor.direction=16;tick(now+16000);assert(!m.action)
 })

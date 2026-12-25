@@ -1,6 +1,8 @@
 import {cancelLife,leaveLife,lifeOwned,performLife,recipes} from './life-actions.mjs'
 // LIFE pilot: deterministic daily routine, no AI / database writes in tick.
 export const pilot=n=>n?.id?.toLowerCase()==='npc_001'
+// Chỉ xét bản ghi NPC được gán CAR, không xét nhân vật do người chơi điều khiển.
+export const scheduled=n=>pilot(n)||['T_Pose_Worker','The_Rugged_Foreman'].includes(n?.asset)
 const hash=s=>{let h=2166136261;for(const c of s)h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0}
 export function activityAt(schedule,now,id='npc_001'){
  const date=new Date(now+7*3600000),day=date.toISOString().slice(0,10),minute=date.getUTCHours()*60+date.getUTCMinutes()
@@ -41,11 +43,12 @@ export function lifeTick(m,w,config,now,live,mode,defaults,changed,actions){
  if(a.trip){state('walking');return}
  status.moving=false
  const interaction=config.interactions?.[slot.id]
- const anchor=interaction&&recipes[slot.id]?.kind===interaction.kind?interaction:null
+ const anchor=interaction&&[interaction.x,interaction.y].every(Number.isFinite)&&Number.isInteger(interaction.direction)&&interaction.direction>=0&&interaction.direction<16&&recipes[slot.id]?.kind===interaction.kind?interaction:null
  const target=(anchor?[anchor.x,anchor.y]:null)??config.anchors[slot.anchor]??(slot.anchor==='home'?m.location?.home?.slice(0,2):null)??defaults[slot.anchor]
  if(!target||!w.nav.walkable(target)||!w.grid.safe(target)){if(actions)cancelLife(m,actions);status.clip=null;state('blocked');status.next=now+30000;return}
  if(Math.hypot(a.position[0]-target[0],a.position[1]-target[1])<1.5){
   if(anchor&&Math.hypot(a.position[0]-target[0],a.position[1]-target[1])<=0.65&&actions){
+   if(!w.free(target,a)){cancelLife(m,actions);status.clip=null;status.prop=null;state('occupied');status.next=now+15000;return}
    if(a.direction!==anchor.direction){a.direction=anchor.direction;changed()}
    status.clip=performLife(m,actions,slot,anchor,now);status.prop=/^(drink_|read_|eat_)/.test(status.clip)?recipes[slot.id]?.prop??null:null
   }else{if(actions)cancelLife(m,actions);status.clip=anchor?'alignment_needed':recipes[slot.id]?'anchor_missing':'idle';status.prop=null}

@@ -15,7 +15,8 @@ export function eligibleLifeClip(clip){
  return lifeKeys.has(clip.animationKey)&&clip.metadata?.internal!==true&&clip.metadata?.system!==true&&clip.metadata?.active!==false&&clip.loop===loopKeys.has(clip.animationKey)&&clip.defaultMovementSpeed===0
 }
 const row=(m,key)=>m.actionRows?.get(key)?.lifeOnly?m.actionRows.get(key):null
-const choose=(m,keys)=>keys.find(k=>row(m,k))
+// Không thay động tác thiếu bằng ngồi chờ khi NPC đang cầm đạo cụ.
+const ready=(m,r)=>[...r.start,...r.loop,...r.end,...(r.variant?[r.variant]:[])].every(k=>row(m,k))
 export function cancelLife(m,actions){if(lifeOwned(m))actions.clear(m);delete m.lifeActionId;delete m.lifeSequence}
 function play(m,actions,key,now){
  const r=row(m,key)
@@ -26,6 +27,7 @@ function play(m,actions,key,now){
 // Returns true while the exit animation owns the actor; caller must wait before walking.
 export function leaveLife(m,actions,now){
  const seq=m.lifeSequence
+ if(seq&&!ready(m,seq.recipe)){cancelLife(m,actions);return false}
  if(!seq){if(lifeOwned(m))actions.clear(m);delete m.lifeActionId;return false}
  if(seq.phase!=='exit'){
   if(lifeOwned(m))actions.clear(m)
@@ -34,7 +36,6 @@ export function leaveLife(m,actions,now){
  if(lifeOwned(m))return true
  while(seq.index<seq.recipe.end.length){
   const key=seq.recipe.end[seq.index++]
-  if(seq.loop==='sit_idle'&&key!=='sit_up')continue
   if(row(m,key)&&play(m,actions,key,now))return true
  }
  cancelLife(m,actions);return false
@@ -43,30 +44,31 @@ export function leaveLife(m,actions,now){
 export function performLife(m,actions,slot,anchor,now){
  const recipe=recipes[slot.id]
  if(!recipe||!anchor||anchor.kind!==recipe.kind||!actions){if(actions)cancelLife(m,actions);return 'idle'}
- const active=choose(m,recipe.loop)
- if(!active){cancelLife(m,actions);return 'missing_clip'}
+ const active=recipe.loop[0]
+ if(!ready(m,recipe)){cancelLife(m,actions);return 'missing_clip'}
  const stamp=[slot.key,anchor.x,anchor.y,anchor.direction,m.actionStamp,active].join('|')
  if(m.lifeSequence?.stamp!==stamp){
   cancelLife(m,actions)
-  m.lifeSequence={stamp,recipe,phase:'start',index:0,loop:active,variantAt:now+30000}
+  m.lifeSequence={stamp,recipe,phase:'start',index:0,loop:active,variantAt:now+30000,nextAt:now+12000}
  }
  const s=m.lifeSequence
  if(lifeOwned(m)){
-  if(s.phase==='loop'&&recipe.variant&&now>=s.variantAt&&row(m,recipe.variant)&&active!=='sit_idle'){
-   actions.clear(m);s.phase='variant';s.variantAt=now+30000
+  if(s.phase==='loop'&&recipe.variant&&now>=s.variantAt){
+   actions.clear(m);s.phase='variant';s.variantAt=now+30000;s.nextAt=now+12000;s.loop=active
    if(play(m,actions,recipe.variant,now))return recipe.variant
    s.phase='loop'
+  }else if(s.phase==='loop'&&slot.id==='reading'&&now>=s.nextAt){
+   actions.clear(m);s.nextAt=now+12000;s.loop=s.loop==='read_idle'?'read_loop':'read_idle'
   }else return m.action.animationKey
  }
  if(s.phase==='start'){
   while(s.index<recipe.start.length){
    const key=recipe.start[s.index++]
-   // Prop transitions require the matching authored prop-loop; never show a cup then generic idle.
-   if(active==='sit_idle'&&key!=='sit_down')continue
    if(play(m,actions,key,now))return key
+   cancelLife(m,actions);return 'waiting_clip'
   }
   s.phase='loop'
  }
  if(s.phase==='variant')s.phase='loop'
- return play(m,actions,active,now)?active:'waiting_clip'
+ return play(m,actions,s.loop,now)?s.loop:'waiting_clip'
 }

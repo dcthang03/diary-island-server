@@ -1,6 +1,6 @@
 import {onDeck} from '../Shared/world.mjs'
 import {lifeOwned,cancelLife} from './life-actions.mjs'
-import {pilot,lifeTick} from './life.mjs'
+import {pilot,scheduled,lifeTick} from './life.mjs'
 import {configure} from './settings.mjs'
 
 // Chỉ xử lý ý định. Tọa độ thực tế luôn do World và lưới điều hướng quyết định.
@@ -98,7 +98,7 @@ export class NpcRoom{
    const n=m.record
    instances[m.actor.id]={instanceId:n.instanceId,characterId:n.asset,npcId:n.id,occupation:n.occupation,
     talkReady:!!n.talk,talkBusy:!!(m.pendingPoint&&!m.positionError||m.action&&!lifeOwned(m)&&!m.users)||(m.users||0)>=(n.talk?.max??1),
-    ...(pilot(n)&&m.life?{life:{state:m.life.state,activity:m.life.activity??null,lod:m.life.lod??3}}:{}),
+    ...(scheduled(n)&&m.life?{life:{state:m.life.state,activity:m.life.activity??null,lod:m.life.lod??3}}:{}),
     controlMode:n.mode,version:n.version,controller:authority(n)==='MANUAL'?'Human':n.mode==='SCRIPTED'?'Script':'AI'}
   }
  }
@@ -142,7 +142,7 @@ export class NpcRoom{
   if(!live.length||!this.loaded||now-this.lastGood>60000)return
   for(const m of this.rows.values()){
    const n=m.record
-   if(pilot(n)&&(this.lifeConfig?.enabled||m.life)){
+   if(scheduled(n)&&(this.lifeConfig?.enabled||m.life)){
     const cfg=now-(this.lifeGood??0)<=60000?this.lifeConfig:null
     lifeTick(m,this.world,cfg,now,live,authority(n),lifeAnchors,this.changed,this.actions)
     if(this.lifeConfig?.enabled)continue
