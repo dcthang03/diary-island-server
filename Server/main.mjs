@@ -538,7 +538,7 @@ const server=http.createServer((req,res)=>{
  if(!['GET','HEAD'].includes(req.method))return end(405)
  if(req.url==='/health'||req.url==='/healthz'){
   const ok=ready&&!draining
-  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
+  return end(ok?200:503,{ready:ok,version:'PORT-01',spirit:1,aiSpirit:1,privateSpirit:1,npcAI:7,npcAccess:1,npcRegistry:1,npcTalk:4,npcDialogue:1,npcPosition:1,hud:2,npcMemory:1,npcPrompt:1,clock:3,cycleNumber:true,groundClick:2,pace:1})
  }
  if(!hosts.has(req.headers.host))return end(403)
  if(req.url==='/clock05-fingerprint')return end(200,fingerprint)

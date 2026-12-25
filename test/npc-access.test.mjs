@@ -8,7 +8,7 @@ function fixture(){
  const p={m,uid:'u',control:'seat',map:1,outdoors:true,token:'user',offers:{}}
  m.owner=p
  const n={users:0,instanceId:'b',actor:{id:'NPC',position:[0,1]},record:{id:'talk',version:2,talk:{distance:3,max:1}}}
- const world={map:{version:1},grid:{clear:()=>true},stop(){}}
+ const world={map:{version:1},grid:{clear:()=>true,types:[],index:()=>0},stop(){}}
  const api={talk:{allowed:true,billing:'FREE',key:'private',instructions:'private'}}
  const talks=new Talks({world:()=>world,room:()=>({rows:new Map([['talk',n]])}),
   human:()=>true,connected:()=>true,actions:{clear(){}},mark(){},send:(_,f)=>frames.push(f),
@@ -64,5 +64,51 @@ test('NPC-06 · diagnostic messages stay in ICC for owners and residents',()=>{
  for(const role of ['owner','resident','manager'])for(const code of ['billing','provider_budget','api_key','model','provider_rate','timeout','accounting','parameters']){
   assert.match(talks.error({m:{role},language:'vi'},code),/^Xin lỗi/)
   assert.match(talks.error({m:{role},language:'en'},code),/talk later/)
+ }
+})
+
+test('DIALOGUE-01 · private, at most one static opening, no new Edge or Spirit calls',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const {talks,start,m,frames,n}=fixture()
+ await start()
+ const s=talks.sessions.get(m),plan={greeting:'Ahoy!',greetingId:'00900000-0000-4000-8000-000000000001',delay:730}
+ s.phase='CONVERSATION_ACTIVE';s.history=[]
+ talks.spirit={effect(){assert.fail('Static greeting consumed Spirit')}}
+ talks.edge=()=>assert.fail('Static timer called Edge')
+ talks.scheduleGreeting(s,plan)
+ talks.scheduleGreeting(s,plan)
+ t.mock.timers.tick(729)
+ assert.equal(s.history.length,0)
+ t.mock.timers.tick(1)
+ assert.equal(frames.at(-1).event,'greeting')
+ assert.equal(frames.at(-1).greeting,'Ahoy!')
+ assert.equal(s.delivered,plan.greetingId)
+ assert.equal(frames.at(-1).greetingId,undefined)
+ talks.scheduleGreeting(s,plan)
+ t.mock.timers.tick(5000)
+ assert.deepEqual(s.history,[{side:'npc',text:'Ahoy!'}])
+ assert.equal(n.users,1)
+})
+test('DIALOGUE-01 · first message, suspend, revoke, distance, end and silent plan all cancel',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ for(const action of ['say','suspend','end','revoke','move','silent']){
+  const {talks,start,m,frames,p,n}=fixture()
+  await start()
+  const s=talks.sessions.get(m),calls=[]
+  s.phase='CONVERSATION_ACTIVE';s.history=[]
+  talks.scheduleGreeting(s,{delay:500,greeting:action==='silent'?'':'Ahoy!',greetingId:'00900000-0000-4000-8000-000000000001'})
+  if(action==='end')talks.end(m)
+  if(action==='suspend')talks.suspend(m)
+  if(action==='move')n.actor.position=[10,10]
+  if(action==='revoke')p.offers={}
+  if(action==='say'){
+   talks.animate=()=>{}
+   talks.edge=async(_s,op)=>{calls.push(op);s.inflight.answer='Hi'}
+   await talks.say(s,{text:'Hello',request:'request'})
+  }
+  t.mock.timers.tick(1000)
+  assert.equal(frames.some(f=>f.event==='greeting'),false,action)
+  assert.equal(s.delivered,undefined)
+  assert.deepEqual(calls,action==='say'?['say']:[])
  }
 })

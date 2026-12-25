@@ -145,7 +145,9 @@ export class Talks{
  }
  async edge(s,op,extra={},abort){
   const ticket=randomUUID()
-  const task={op,session:s.id,npc:s.npc,version:s.version,instance:s.instance,language:s.language,...extra}
+  // Receipts come only from a timer in this room, never from a resident payload.
+  const task={op,session:s.id,npc:s.npc,version:s.version,instance:s.instance,language:s.language,
+   ...(s.delivered?{delivered:s.delivered}:{}),...extra}
   this.tickets.set(ticket,{s,task,until:Date.now()+16000})
   try{
    const timeout=AbortSignal.timeout(op==='close'?19000:55000)
@@ -192,14 +194,32 @@ export class Talks{
    if((!s.suspended&&!this.valid(s))||!this.near(s))return this.end(m)
    if(typeof result.greeting!=='string')throw Error('unavailable')
    this.state(s,'CONVERSATION_ACCEPTED')
-   this.animate(n)
    s.last=Date.now()
-   s.history=[{text:result.greeting,side:'npc'}]
-   this.state(s,accepted,{greeting:result.greeting})
+   s.history=[]
+   // Release the input before any static greeting. Older Edge builds can still return a committed opening.
+   const legacy=!Object.hasOwn(result,'delay')&&result.greeting
+   if(legacy)s.history.push({text:legacy,side:'npc'})
+   this.state(s,accepted,{greeting:legacy||''})
+   if(!legacy)this.scheduleGreeting(s,result)
    if(!s.suspended)void this.refresh(s.p)
   }catch(e){if(this.sessions.get(m)===s)this.end(m,this.error(s,e.message))}
  }
+ scheduleGreeting(s,{greeting,greetingId,delay}){
+  if(!greeting||!uuid.test(greetingId)||!Number.isInteger(delay)||delay<0||delay>30000||
+     s.greetingTimer||s.delivered||s.suspended||s.history.length)return
+  s.greetingTimer=setTimeout(()=>{
+   s.greetingTimer=null
+   if(s.suspended||s.phase!==accepted||s.history.length||s.inflight||s.delivered||!this.valid(s)||!this.near(s))return
+   s.delivered=greetingId
+   s.history.push({text:greeting,side:'npc'})
+   this.private(s,'greeting',{greeting})
+  },delay)
+ }
+ cancelGreeting(s){
+  clearTimeout(s.greetingTimer);s.greetingTimer=null
+ }
  async say(s,b){
+  this.cancelGreeting(s)
   const turn={request:b.request,answer:'',abort:new AbortController()}
   if(!b.retry)s.history.push({side:'me',text:b.text})
   s.history=s.history.slice(-20)
@@ -286,6 +306,7 @@ export class Talks{
   if(!s)return
   const {n}=s
   if(s.phase==='APPROACHING')this.world().stop(m.actor)
+  this.cancelGreeting(s)
   this.state(s,'CONVERSATION_ENDING',{message})
   this.sessions.delete(m);m.chat=null
   s.inflight?.abort.abort()
@@ -301,7 +322,7 @@ export class Talks{
  }
  suspend(m){
   const s=this.sessions.get(m)
-  if(s)s.suspended=Date.now()+15000
+  if(s){this.cancelGreeting(s);s.suspended=Date.now()+15000}
  }
  resume(p){
   const m=p.m,s=this.sessions.get(m)
